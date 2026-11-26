@@ -17,6 +17,8 @@ function wpsc_get_log_file_name() { return ''; }
 function wpsc_get_log_file() { return ''; }
 function wp_cart_get_custom_var_array( $value ) { parse_str( $value, $data ); return $data; }
 function wpsc_get_cart_cpt_id_by_cart_id( $value ) { return 123; }
+// No PayPal checkout snapshot: the notification is checked against the cart items (the snapshot is tested by PHPUnit and the endpoint tests).
+function wpsc_get_paypal_standard_snapshot( $cart_cpt_id, $snapshot_id ) { return null; }
 function get_post_status( $id ) { return 'draft'; }
 function get_post_meta( $id, $key, $single = true ) {
     if ( 'wpsc_cart_items' === $key ) { return array( new RecipientTestItem() ); }
