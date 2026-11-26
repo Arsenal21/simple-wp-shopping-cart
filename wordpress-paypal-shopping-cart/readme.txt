@@ -4,8 +4,8 @@ Donate link: https://www.tipsandtricks-hq.com
 Tags: cart, shopping cart, ecommerce, sell online, shop, stripe, e-commerce, wordpress ecommerce, wordpress store, store, sell digital products, sell service, digital downloads, paypal,
 Requires at least: 6.0
 Requires PHP: 7.4
-Tested up to: 7.1
-Stable tag: 5.3.4
+Tested up to: 7.2
+Stable tag: 5.3.5
 License: GPLv2 or later
 
 Lightweight, user-friendly plugin to sell products/services on WordPress. Easily add a shopping cart and start accepting orders in minutes.
@@ -241,10 +241,11 @@ None
 
 == Changelog ==
 
-= WIP - 5.3.5 =
+= 5.3.5 =
 - Fixed the Thank You page (with the order summary) not being created when the plugin is installed on a new site.
 - Fixed an issue where a buyer who paid with PayPal Standard, but didn't return to the site afterwards, could add items to the already paid order. A new cart is now started instead.
 - Fixed the applied coupon code not being saved on manual checkout orders.
+- Fixed the From address missing in the manual checkout payment instructions email when the HTML email type is used.
 
 = 5.3.4 =
 - The saved cart data can no longer be changed to load other PHP classes (PHP object injection). Thanks to Patchstack for reporting this.

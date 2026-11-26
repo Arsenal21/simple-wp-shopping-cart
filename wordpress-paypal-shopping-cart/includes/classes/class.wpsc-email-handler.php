@@ -108,7 +108,7 @@ class WPSC_Email_Handler {
 			$headers = array();
 			$headers[] = 'From: ' . self::get_from_email() . "\r\n";
 			if ( self::is_html_content_type() ) {
-				$headers = 'Content-Type: text/html; charset="' . get_bloginfo( 'charset' ) . '"';
+				$headers[] = 'Content-Type: text/html; charset="' . get_bloginfo( 'charset' ) . '"';
 				$body = nl2br( $body );
 			}
 

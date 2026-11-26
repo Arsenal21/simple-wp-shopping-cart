@@ -139,6 +139,11 @@ Each one can also be run by hand from the repository folder.
   (only when it is turned on in the settings); the `wpsc_custom_postage_cost` filter.
 - Price formatting and removing currency symbols from a shortcode price.
 
+**Emails** (test-emails.php, `WPSC_Email_Handler`)
+- The manual checkout emails: the buyer's payment instructions and the seller notification, with the merge tags and the From header.
+- With HTML emails, both keep the From header and get the Content-Type header and HTML line breaks (fixed after 5.3.4: the buyer email lost its From header).
+- No buyer email without a valid email address (the seller notification is still sent).
+
 **Coupons** (test-coupons.php)
 - A coupon takes a percentage off each item (not free items), rounded to the cent, and shows the total discount.
 - The code isn't case-sensitive; a coupon that expires today can be used.
@@ -153,8 +158,9 @@ A test for a known bug can be written before the fix and skipped, so the workflo
 remove the `markTestSkipped()` line (PHPUnit), or remove the issue from `KNOWN_ISSUES` in [e2e/run-endpoint-tests.php](e2e/run-endpoint-tests.php) (endpoint tests).
 Skipped tests show as skipped in the PHPUnit output, and known issue checks as `KNOWN ISSUE` lines in the endpoint tests output.
 
-There are none at the moment. Fixed after 5.3.4 (found by these tests):
+There are none at the moment. Fixed in 5.3.5 (found by these tests):
 - The Thank You page wasn't created on a new install.
+- With HTML emails, the manual checkout payment instructions email lost its From header.
 - **paid-cart-reused**: the cart was loaded from the `simple_cart_id` cookie without checking that its order was already placed.
   When a buyer paid with PayPal Standard and didn't come back to the return URL, the next add to cart changed the items of the paid order
   (the 2026-11-20 run added the ebook to it). Now `WPSC_Cart::is_placed_order()` makes the cookie of a placed order start a new cart.
@@ -176,5 +182,5 @@ PHPUnit
 Endpoint tests
 - Stripe checkout (`wpsc_stripe_create_checkout_session` and the `simple_cart_stripe_ipn` return) with a fake Stripe API, and the PayPal PPCP checkout.
 - Shipping and tax by region, store pickup and the terms and conditions on the cart page.
-- HTML emails: in `WPSC_Email_Handler::send_manual_checkout_notification_emails()`, the HTML content type replaces the buyer email headers
-  (`$headers = ...` instead of `$headers[] = ...`), so the From header is lost.
+- PayPal Standard: the order is checked against the live cart when the notification arrives. If the buyer changes the cart in another tab
+  while the notification is on its way, the order doesn't match what was paid (a test should delay the notification and change the cart).
