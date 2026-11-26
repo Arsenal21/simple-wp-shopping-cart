@@ -381,7 +381,7 @@ function print_wp_shopping_cart( $args = array(), $show_always = false ) {
 		if ( ! empty( $page_style_name ) ) {
 			$output .= '<input type="hidden" name="image_url" value="' . $page_style_name . '" />';
 		}
-		$output .= wp_cart_add_custom_field();
+		$output .= wp_cart_add_custom_field( true );
 
 		$extra_pp_fields = '';
 		$extra_pp_fields = apply_filters( 'wspsc_cart_extra_paypal_fields', $extra_pp_fields ); // TODO: Old hook. Need to remove this.

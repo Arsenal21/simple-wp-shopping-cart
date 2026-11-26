@@ -439,6 +439,68 @@ function wpsc_get_variation_string_parts($original_input) {
 	return $result;
 }
 
+/**
+ * Saves what the PayPal Standard checkout form asks PayPal to charge: the items with their prices and quantities, the shipping and the tax.
+ * The payment notification is checked against this snapshot (its ID is in the PayPal custom field), so a buyer who changes the cart
+ * in another tab while PayPal's notification is on its way still gets an order with what they paid for.
+ * The last 5 snapshots of a cart are kept (a cart page shown again with the same content uses the same snapshot).
+ *
+ * @param WPSC_Cart $wpsc_cart The visitor's cart (its totals must be calculated).
+ *
+ * @return string The snapshot ID, or '' when the cart has no order post or no items.
+ */
+function wpsc_save_paypal_standard_snapshot( $wpsc_cart ) {
+	$cart_cpt_id = $wpsc_cart->get_cart_cpt_id();
+	$items       = $wpsc_cart->get_items();
+	if ( empty( $cart_cpt_id ) || empty( $items ) ) {
+		return '';
+	}
+
+	$snapshot = array(
+		'items'        => $items,
+		'postage_cost' => wpsc_number_format_price( $wpsc_cart->get_postage_cost() ),
+		'tax_amount'   => wpsc_number_format_price( $wpsc_cart->get_tax_amount() ),
+	);
+	$snapshot_id = substr( md5( serialize( $snapshot ) ), 0, 16 );
+
+	$snapshots = get_post_meta( $cart_cpt_id, 'wpsc_paypal_snapshots', true );
+	if ( ! is_array( $snapshots ) ) {
+		$snapshots = array();
+	}
+	if ( ! isset( $snapshots[ $snapshot_id ] ) ) {
+		$snapshot['created']       = time();
+		$snapshots[ $snapshot_id ] = $snapshot;
+		$snapshots                 = array_slice( $snapshots, -5, null, true );
+		update_post_meta( $cart_cpt_id, 'wpsc_paypal_snapshots', $snapshots );
+	}
+
+	return $snapshot_id;
+}
+
+/**
+ * The PayPal Standard checkout snapshot of a cart (see wpsc_save_paypal_standard_snapshot()).
+ *
+ * @param int    $cart_cpt_id The cart order post ID.
+ * @param string $snapshot_id The snapshot ID from the PayPal custom field.
+ *
+ * @return array|null The snapshot (items, postage_cost, tax_amount), or null when there is none.
+ */
+function wpsc_get_paypal_standard_snapshot( $cart_cpt_id, $snapshot_id ) {
+	if ( empty( $cart_cpt_id ) || ! is_string( $snapshot_id ) || ! preg_match( '/^[a-f0-9]{16}$/', $snapshot_id ) ) {
+		return null;
+	}
+	$snapshots = get_post_meta( $cart_cpt_id, 'wpsc_paypal_snapshots', true );
+	if ( ! is_array( $snapshots ) || ! isset( $snapshots[ $snapshot_id ]['items'] ) || ! is_array( $snapshots[ $snapshot_id ]['items'] ) ) {
+		return null;
+	}
+	foreach ( $snapshots[ $snapshot_id ]['items'] as $item ) {
+		if ( ! $item instanceof WPSC_Cart_Item ) {
+			return null;
+		}
+	}
+	return $snapshots[ $snapshot_id ];
+}
+
 function wpsc_get_calculated_tax_amount($price, $tax_percentage = 0){
 	if (!empty($tax_percentage)){
 		return $price * ($tax_percentage / 100);

@@ -241,6 +241,10 @@ None
 
 == Changelog ==
 
+= WIP - 5.3.6 =
+- PayPal Standard orders now record what the buyer paid for, even if the buyer changes the cart (for example in another browser tab) before PayPal's payment notification arrives.
+- An order that is already paid can no longer be changed by a cart update that was still in progress when the payment was recorded.
+
 = 5.3.5 =
 - Fixed the Thank You page (with the order summary) not being created when the plugin is installed on a new site.
 - Fixed an issue where a buyer who paid with PayPal Standard, but didn't return to the site afterwards, could add items to the already paid order. A new cart is now started instead.

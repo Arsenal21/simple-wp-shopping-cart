@@ -37,7 +37,7 @@ const context = {document: {
 }};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../wordpress-paypal-shopping-cart/assets/js/wpsc-product-shortcode.js'), 'utf8') + '\nthis.updateCart = WPSCAddToCartForm.prototype.updateCart;', context);
-function update(values) {
+function update(values, expectedCustom = 'cart-id') {
     incoming = form(values);
     context.updateCart(cart, '<div>updated cart</div>');
     assert.ok(bodyReplaced);
@@ -45,7 +45,7 @@ function update(values) {
     assert.equal(new Set(inputs.map(input => input.name)).size, inputs.length, 'No duplicate submitted fields');
     const fields = Object.fromEntries(inputs.map(input => [input.name, input.value]));
     assert.equal(fields.business, 'seller@example.test');
-    assert.equal(fields.custom, 'cart-id');
+    assert.equal(fields.custom, expectedCustom, 'The custom field (cart ID and checkout snapshot ID) must match the new cart');
     assert.equal(fields.cmd, '_cart');
     assert.equal(fields.upload, '1');
     return fields;
@@ -61,4 +61,7 @@ assert.equal(fields.amount_2, undefined, 'Removed items must not remain payable'
 assert.equal(fields.tax_cart, undefined, 'Removed tax must not remain payable');
 assert.equal(fields.shipping_1, '0');
 assert.equal(fields.no_shipping, '1');
-console.log('PayPal Standard AJAX item, quantity, shipping, tax, removal, and duplicate-field checks passed.');
+// The updated cart output has a new custom field (a new checkout snapshot ID): it replaces the old one.
+update({item_name_1: 'Biscuits', amount_1: '7.50', quantity_1: 2, item_number_1: 'BISCUITS', shipping_1: 0, custom: 'cart-id&pp_snap=2'}, 'cart-id&pp_snap=2');
+update({item_name_1: 'Biscuits', amount_1: '7.50', quantity_1: 3, item_number_1: 'BISCUITS', shipping_1: 0, custom: 'cart-id&pp_snap=3'}, 'cart-id&pp_snap=3');
+console.log('PayPal Standard AJAX item, quantity, shipping, tax, removal, custom field, and duplicate-field checks passed.');

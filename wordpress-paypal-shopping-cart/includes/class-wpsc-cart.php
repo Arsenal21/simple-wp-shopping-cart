@@ -84,11 +84,19 @@ class WPSC_Cart {
 	 * Whether the cart order was already placed (paid, or a pending manual checkout order), so it can't be changed as a cart anymore.
 	 * A cart that is still being filled is "In Progress". An order without a status (older data) is treated as a cart.
 	 *
-	 * @param int $cart_cpt_id The cart order post ID.
+	 * @param int  $cart_cpt_id The cart order post ID.
+	 * @param bool $fresh       True to read the status from the database (not the meta cache of this request), for example
+	 *                          right before saving, in case a payment notification marked the order paid in the meantime.
 	 *
 	 * @return bool
 	 */
-	public static function is_placed_order( $cart_cpt_id ) {
+	public static function is_placed_order( $cart_cpt_id, $fresh = false ) {
+		if ( empty( $cart_cpt_id ) ) {
+			return false;
+		}
+		if ( $fresh ) {
+			wp_cache_delete( $cart_cpt_id, 'post_meta' );
+		}
 		$status = get_post_meta( $cart_cpt_id, 'wpsc_order_status', true );
 		return ! empty( $status ) && 0 !== strcasecmp( $status, 'In Progress' );
 	}
@@ -163,6 +171,11 @@ class WPSC_Cart {
 	 * @return int|bool
 	 */
 	public function save_cart_to_postmeta() {
+		if ( self::is_placed_order( $this->get_cart_cpt_id(), true ) ) {
+			// The order was placed (for example a payment notification marked it paid while this request was running). Don't change it.
+			return false;
+		}
+
 		$serialized_cart_object = serialize( $this );
 
 		// update_post_meta() runs wp_unslash() on the value, which would remove backslashes from the serialized
@@ -238,7 +251,7 @@ class WPSC_Cart {
 	 * the current items in the cart.
 	 */
 	public function save_items() {
-		if ( $this->get_cart_id() ) {
+		if ( $this->get_cart_id() && ! self::is_placed_order( $this->get_cart_cpt_id(), true ) ) {
 			update_post_meta( $this->get_cart_cpt_id(), 'wpsc_cart_items', $this->items );
 		}
 	}

@@ -216,6 +216,26 @@ class Test_Cart_Storage extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Fixed after 5.3.5: a request that loaded the cart before a payment notification marked the order paid can't change the order
+	 * when it saves the cart afterwards (the status is read from the database, not the meta cache of the request).
+	 */
+	public function test_saving_the_cart_does_not_change_a_placed_order() {
+		$cart        = WPSC_Test_Helper::set_up_cart( array( WPSC_Test_Helper::make_item( 'Paid Item', '30', 1 ) ) );
+		$cart_cpt_id = $cart->get_cart_cpt_id();
+		get_post_meta( $cart_cpt_id, 'wpsc_order_status', true ); //The status "In Progress" is now in the meta cache of this request.
+		global $wpdb;
+		$wpdb->update( $wpdb->postmeta, array( 'meta_value' => 'Paid' ), array( 'post_id' => $cart_cpt_id, 'meta_key' => 'wpsc_order_status' ) ); //Another request marks it paid.
+		$saved_object = get_post_meta( $cart_cpt_id, 'wpsc_cart_object', true );
+
+		$cart->add_items( array( WPSC_Test_Helper::make_item( 'Paid Item', '30', 1 ), WPSC_Test_Helper::make_item( 'Added Later', '5', 1 ) ) );
+
+		$items = get_post_meta( $cart_cpt_id, 'wpsc_cart_items', true );
+		$this->assertCount( 1, $items, 'The items of the paid order changed.' );
+		$this->assertSame( 'Paid Item', $items[0]->get_name() );
+		$this->assertSame( $saved_object, get_post_meta( $cart_cpt_id, 'wpsc_cart_object', true ), 'The saved cart of the paid order changed.' );
+	}
+
+	/**
 	 * Carts are saved with the "In Progress" status. A cart order without a status (older data) still loads.
 	 */
 	public function test_a_cart_without_an_order_status_still_loads() {

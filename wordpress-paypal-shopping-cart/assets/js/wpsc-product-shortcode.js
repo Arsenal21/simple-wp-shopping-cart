@@ -293,6 +293,18 @@ class WPSCAddToCartForm {
                     checkoutForm.appendChild(input.cloneNode(true));
                 }
             });
+
+            // The custom field has the ID of the saved checkout snapshot (what this form asks PayPal to charge), so it must match the new items.
+            const findCustom = form => Array.from(form.querySelectorAll('input[type="hidden"]')).find(input => input.name === 'custom');
+            const newCustom = findCustom(newCheckoutForm);
+            if (newCustom) {
+                const custom = findCustom(checkoutForm);
+                if (custom) {
+                    custom.value = newCustom.value;
+                } else {
+                    checkoutForm.appendChild(newCustom.cloneNode(true));
+                }
+            }
         }
     }
 

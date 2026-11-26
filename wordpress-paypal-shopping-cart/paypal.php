@@ -174,8 +174,20 @@ class paypal_ipn_handler {
 		$post_id = wpsc_get_cart_cpt_id_by_cart_id( $cart_id );
 
 		$orig_cart_items = get_post_meta( $post_id, 'wpsc_cart_items', true );
-		//$this->debug_log( 'Original cart items from the order post below.', true );
-		//$this->debug_log_array( $orig_cart_items, true );
+
+		// Check the payment against what the PayPal form asked PayPal to charge (saved when the cart page was shown), not the cart as it is now:
+		// the buyer can change the cart in another tab while this notification is on its way. Forms shown before this was added have no snapshot.
+		$snapshot_id = isset( $custom_values['pp_snap'] ) ? $custom_values['pp_snap'] : '';
+		$paypal_snapshot = wpsc_get_paypal_standard_snapshot( $post_id, $snapshot_id );
+		if ( $paypal_snapshot ) {
+			$this->debug_log( 'Using the cart items of the PayPal checkout snapshot: ' . $snapshot_id, true );
+			$orig_cart_items = $paypal_snapshot['items'];
+		} elseif ( ! empty( $snapshot_id ) ) {
+			$this->debug_log( 'The PayPal checkout snapshot ' . $snapshot_id . ' was not found. Using the current cart items.', false );
+		}
+		if ( ! is_array( $orig_cart_items ) ) {
+			$orig_cart_items = array();
+		}
 
 		$ip_address = isset( $custom_values['ip'] ) ? $custom_values['ip'] : '';
 		$applied_coupon_code = isset( $custom_values['coupon_code'] ) ? $custom_values['coupon_code'] : '';
@@ -226,6 +238,11 @@ class paypal_ipn_handler {
 			'post_type' => WPSC_Cart::POST_TYPE,
 		);
 		wp_update_post( $updated_wpsc_order );
+
+		if ( $paypal_snapshot ) {
+			// The order shows what was paid for (the Thank You page and the orders list read these items).
+			update_post_meta( $post_id, 'wpsc_cart_items', $orig_cart_items );
+		}
 
 		update_post_meta( $post_id, 'wpsc_first_name', $first_name );
 		update_post_meta( $post_id, 'wpsc_last_name', $last_name );
@@ -288,7 +305,10 @@ class paypal_ipn_handler {
 			}
 		}
 
-		if (empty( $shipping )) {
+		if ( $paypal_snapshot ) {
+			// The shipping that the PayPal form charged (with the base and regional shipping, store pickup and the free shipping threshold).
+			$shipping = wpsc_number_format_price( $paypal_snapshot['postage_cost'] );
+		} elseif (empty( $shipping )) {
 			$shipping = "0.00";
 		} else {
 			$baseShipping = get_option( 'cart_base_shipping_cost' );
@@ -317,7 +337,7 @@ class paypal_ipn_handler {
 			$this->ipn_data['tax_region'] = $selected_tax_region['type'] == '0' ? wpsc_get_country_name_by_country_code($selected_tax_region['loc']) : $selected_tax_region['loc'];
 		}
 
-		$tax = floatval( $orig_cart_postmeta->get_tax_amount() );
+		$tax = $paypal_snapshot ? floatval( $paypal_snapshot['tax_amount'] ) : floatval( $orig_cart_postmeta->get_tax_amount() );
 		if (empty( $tax )) {
 			$tax = "0.00";
 		} else {

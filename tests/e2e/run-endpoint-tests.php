@@ -710,6 +710,73 @@ send_ipn( $ipn );
 check( 'The correct notification then marks the order paid', 'Paid' === get_cart( $cart_id )['order_status'] && 2 === count( emails() ) );
 
 /*
+ * The cart changes while PayPal's notification is on its way (fixed after 5.3.5). The PayPal form saves what it asks PayPal to charge
+ * (a snapshot, its ID is in the custom field), and the notification is checked against it, not against the cart as it is then.
+ */
+section( 'Cart changed before the payment notification' );
+
+//The buyer went to PayPal with a shirt and the ebook, then removed the ebook in another tab before the notification arrived.
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Large::5' ) );
+add_to_cart( 'E2E Ebook' );
+$cart_id     = cookie_value( 'simple_cart_id' );
+$paypal_form = get_paypal_form( http_request( 'GET', $ids['cart_url'] ) );
+check( 'The custom field of the PayPal form has the checkout snapshot ID', 1 === preg_match( '/(^|&)pp_snap=[a-f0-9]{16}(&|$)/', urldecode( $paypal_form['fields']['custom'] ) ), urldecode( $paypal_form['fields']['custom'] ) );
+$ipn = build_ipn( $paypal_form, 'E2E-TXN-3' );
+foreach ( get_forms( http_request( 'GET', $ids['cart_url'] )['body'], 'wp_cart_remove_item_form' ) as $form ) {
+	if ( $ebook === $form['fields']['wspsc_product'] ) {
+		http_request( 'POST', $ids['cart_url'], $form['fields'] );
+	}
+}
+check( 'The ebook is removed from the cart (in another tab)', array( $shirt_large => '1 x 25' ) === cart_summary( get_cart( $cart_id ) ) );
+reset_fakes();
+send_ipn( $ipn );
+$cart  = get_cart( $cart_id );
+$order = $cart['cart_cpt_id'];
+check( 'The order is paid', 'Paid' === $cart['order_status'], $cart['order_status'] );
+check( 'The order has what was paid for: the shirt and the ebook', array( $ebook => '1 x 9.99', $shirt_large => '1 x 25' ) === cart_summary( $cart ), json_encode( cart_summary( $cart ) ) );
+check(
+	'The order details, the total and the shipping are what was paid for',
+	false !== strpos( (string) post_meta( $order, 'wpsc_items_ordered' ), $ebook . ' x 1' ) && '37.99' === post_meta( $order, 'wpsc_total_amount' ) && '3.00' === post_meta( $order, 'wpsc_shipping_amount' ),
+	(string) post_meta( $order, 'wpsc_items_ordered' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_shipping_amount' )
+);
+$buyer_email = find_email( 'buyer@example.com', 'Thank you for the purchase' );
+check( 'The buyer email lists the ebook that was paid for', $buyer_email && false !== strpos( $buyer_email['message'], $ebook ), json_encode( emails() ) );
+
+//The buyer went to PayPal with one shirt, then added the ebook in another tab. Before the fix, the cart total was then more than the payment,
+//so the notification was rejected and the payment wasn't recorded.
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) );
+$cart_id     = cookie_value( 'simple_cart_id' );
+$paypal_form = get_paypal_form( http_request( 'GET', $ids['cart_url'] ) );
+$ipn         = build_ipn( $paypal_form, 'E2E-TXN-4' );
+add_to_cart( 'E2E Ebook' );
+check( 'The ebook is added to the cart (in another tab)', 2 === count( get_cart( $cart_id )['items'] ) );
+send_ipn( $ipn );
+$cart  = get_cart( $cart_id );
+$order = $cart['cart_cpt_id'];
+check( 'The payment is recorded: the order is paid', 'Paid' === $cart['order_status'], $cart['order_status'] );
+check( 'The order has what was paid for: only the shirt', array( $shirt_small => '1 x 20' ) === cart_summary( $cart ) && '23.00' === post_meta( $order, 'wpsc_total_amount' ), json_encode( cart_summary( $cart ) ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) );
+add_to_cart( 'E2E Ebook' );
+check( 'The next add to cart starts a new cart (the paid order is not changed)', cookie_value( 'simple_cart_id' ) !== $cart_id && array( $shirt_small => '1 x 20' ) === cart_summary( get_cart( $cart_id ) ) );
+
+//Forms shown before the update have no snapshot ID, and an ID can be wrong: the notification is then checked against the cart, as before.
+foreach ( array(
+	'without a snapshot ID (a form shown before the update)' => '',
+	'with a snapshot ID that does not exist'                 => '&pp_snap=0123456789abcdef',
+) as $label => $snapshot_part ) {
+	new_session();
+	add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) );
+	$cart_id     = cookie_value( 'simple_cart_id' );
+	$paypal_form = get_paypal_form( http_request( 'GET', $ids['cart_url'] ) );
+	$ipn         = build_ipn( $paypal_form, 'E2E-TXN-' . md5( $label ) );
+	$ipn['custom'] = urlencode( preg_replace( '/&pp_snap=[a-f0-9]+/', '', urldecode( $ipn['custom'] ) ) . $snapshot_part );
+	send_ipn( $ipn );
+	$cart = get_cart( $cart_id );
+	check( "A notification {$label} is checked against the cart, and marks the order paid", 'Paid' === $cart['order_status'] && array( $shirt_small => '1 x 20' ) === cart_summary( $cart ), $cart['order_status'] . ' ' . json_encode( cart_summary( $cart ) ) );
+}
+
+/*
  * Manual checkout.
  */
 section( 'Manual checkout' );

@@ -66,6 +66,13 @@ There is no browser: the runner adds the selected variation to the product name 
 - Not marking the order paid: not verified by PayPal, paid to another PayPal account, paid less than the items cost, another currency,
   a payment that isn't completed. A notification for a cart that doesn't exist is ignored. The correct one then marks the order paid.
 
+**Cart changed before the payment notification** (fixed after 5.3.5). The PayPal form saves what it asks PayPal to charge (a snapshot;
+its ID is `pp_snap` in the custom field), and the notification is checked against it.
+- The buyer removes an item in another tab: the order is paid with the items, details, total and shipping that were paid for; the buyer email lists them.
+- The buyer adds an item in another tab: the payment is still recorded (before, the cart total was more than the payment, so it was rejected),
+  with only the item that was paid for; the next add to cart starts a new cart.
+- A notification without a snapshot ID (a form shown before the update) or with an ID that doesn't exist is checked against the cart, as before.
+
 **Manual checkout**
 - Rejected without an order: a wrong nonce, an invalid email, manual checkout turned off.
 - The order is placed: pending, with the buyer, the discounted total, the coupon code (fixed after 5.3.4) and the gateway; the buyer gets the payment instructions and the seller the notification;
@@ -87,7 +94,7 @@ Each one can also be run by hand from the repository folder.
 - **paypal-render-timing.js** (`node tests/paypal-render-timing.js`): the PayPal buttons render whichever order the PayPal SDK and the cart load in,
   also after an AJAX cart update, with several carts on a page, and when the render fails.
 - **paypal-standard-cart-update.js** (`node tests/paypal-standard-cart-update.js`): after an AJAX add to cart, the PayPal Standard checkout form
-  gets the new items, quantities, shipping and tax (and loses removed items), without duplicate fields.
+  gets the new items, quantities, shipping and tax (and loses removed items), without duplicate fields, and the new custom field (checkout snapshot ID).
 
 ## PHPUnit ([phpunit/tests/](phpunit/tests/))
 
@@ -139,6 +146,13 @@ Each one can also be run by hand from the repository folder.
   (only when it is turned on in the settings); the `wpsc_custom_postage_cost` filter.
 - Price formatting and removing currency symbols from a shortcode price.
 
+**PayPal checkout snapshot** (test-paypal-snapshot.php, fixed after 5.3.5)
+- The snapshot has the items, the shipping and the tax of the PayPal form; it doesn't change when the cart changes afterwards.
+- The same cart content uses the same snapshot (no new one each time the cart page is shown); only the last 5 are kept; none for an empty cart.
+- Not found: an empty, unknown, non-hex, short or array ID, a snapshot of another cart, a snapshot with objects that aren't cart items.
+- The cart page puts the snapshot ID (`pp_snap`) and the cart ID in the PayPal custom field.
+- Saving the cart doesn't change an order that another request marked paid in the meantime (test-cart-storage.php).
+
 **Emails** (test-emails.php, `WPSC_Email_Handler`)
 - The manual checkout emails: the buyer's payment instructions and the seller notification, with the merge tags and the From header.
 - With HTML emails, both keep the From header and get the Content-Type header and HTML line breaks (fixed after 5.3.4: the buyer email lost its From header).
@@ -182,5 +196,3 @@ PHPUnit
 Endpoint tests
 - Stripe checkout (`wpsc_stripe_create_checkout_session` and the `simple_cart_stripe_ipn` return) with a fake Stripe API, and the PayPal PPCP checkout.
 - Shipping and tax by region, store pickup and the terms and conditions on the cart page.
-- PayPal Standard: the order is checked against the live cart when the notification arrives. If the buyer changes the cart in another tab
-  while the notification is on its way, the order doesn't match what was paid (a test should delay the notification and change the cart).
