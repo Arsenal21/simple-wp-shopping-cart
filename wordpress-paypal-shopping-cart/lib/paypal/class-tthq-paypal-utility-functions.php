@@ -650,6 +650,10 @@ class PayPal_Utility_Functions{
 					"currency_code" => $currency,
 				),
 			];
+			$item_number = $item->get_item_number();
+			if ( ! empty( $item_number ) ) {
+				$pu_item['sku'] = substr( $item_number, 0, 127 );//Limit the SKU to 127 characters (PayPal limit)
+			}
 			//Add the item object to the list to create an array of objects.
 			$purchase_unit_items_list[] = $pu_item;
 		}
