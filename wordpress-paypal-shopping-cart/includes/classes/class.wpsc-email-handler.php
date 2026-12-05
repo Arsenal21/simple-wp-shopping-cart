@@ -40,6 +40,18 @@ class WPSC_Email_Handler {
         return '{'. $key .'}';
     }
 
+    /**
+     * Removes the "Download Link: <URL>" lines that the order's product details have for digital items.
+     * Used for emails sent before the order is paid.
+     *
+     * @param string $product_details The product details of the order (the 'wpspsc_items_ordered' post meta).
+     *
+     * @return string
+     */
+    public static function remove_download_links( $product_details ) {
+        return preg_replace( '/^Download Link: .*(\R|$)/m', '', (string) $product_details );
+    }
+
     public static function is_html_content_type() {
 	    return get_option('wpsc_email_content_type') == 'html';
     }
@@ -94,12 +106,16 @@ class WPSC_Email_Handler {
 
 		$send_buyer_payment_instruction_email = get_option( 'wpsc_send_buyer_payment_instruction_email' );
 		if ( !empty( $send_buyer_payment_instruction_email ) ) {
+			// The order isn't paid yet: the buyer's {product_details} must not have the download links.
+			// They are sent in the sale notification email when the order is marked paid.
+			$buyer_order_data = $order_data;
+			$buyer_order_data['product_details'] = self::remove_download_links( $buyer_order_data['product_details'] );
 
 			$subject = get_option( 'wpsc_buyer_payment_instruction_email_subject', '' );
-			$subject = WPSC_Email_Handler::apply_dynamic_tags( $subject, $order_data );
+			$subject = WPSC_Email_Handler::apply_dynamic_tags( $subject, $buyer_order_data );
 
 			$body = get_option( 'wpsc_buyer_payment_instruction_email_body', '' );
-			$body = WPSC_Email_Handler::apply_dynamic_tags( $body, $order_data );
+			$body = WPSC_Email_Handler::apply_dynamic_tags( $body, $buyer_order_data );
 			// wpsc_log_payment_debug($body, true);
 
 			wpsc_log_payment_debug( 'Applying filter - wpsc_mc_buyer_payment_instruction_email_body', true );

@@ -90,6 +90,30 @@ class Test_Emails extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * Fixed after 5.3.5 (reported by peaceba): the payment instructions email is sent before the order is paid,
+	 * so the buyer's copy must not have the download links. The seller notification keeps them.
+	 */
+	public function test_the_payment_instructions_email_has_no_download_links() {
+		$order_id = $this->create_order();
+		update_post_meta( $order_id, 'wpspsc_items_ordered', "Ebook x 1 - \$9.99\nDownload Link: https://example.com/secret.pdf\n\nMug x 1 - \$5.00\n" );
+		update_option( 'wpsc_seller_manual_checkout_notification_email_body', '{product_details}' );
+
+		WPSC_Email_Handler::send_manual_checkout_notification_emails( $order_id );
+
+		$buyer = $this->find_email( 'buyer@example.com' );
+		$this->assertStringNotContainsString( 'secret.pdf', $buyer['message'], 'The unpaid order email has the download link.' );
+		$this->assertStringContainsString( 'Ebook x 1 - $9.99', $buyer['message'] );
+		$this->assertStringContainsString( 'Mug x 1 - $5.00', $buyer['message'] );
+		$this->assertStringContainsString( 'secret.pdf', $this->find_email( 'notify@example.com' )['message'], 'The seller notification must keep the download link.' );
+	}
+
+	public function test_remove_download_links() {
+		$this->assertSame( "A x 1 - \$1.00\nB x 2 - \$4.00\n", WPSC_Email_Handler::remove_download_links( "A x 1 - \$1.00\nDownload Link: https://example.com/a.pdf\nB x 2 - \$4.00\nDownload Link: https://example.com/b.zip" ) );
+		$this->assertSame( "A x 1 - \$1.00\r\n", WPSC_Email_Handler::remove_download_links( "A x 1 - \$1.00\r\nDownload Link: https://example.com/a.pdf\r\n" ) );
+		$this->assertSame( '', WPSC_Email_Handler::remove_download_links( null ) );
+	}
+
 	public function test_no_buyer_email_without_a_valid_address() {
 		$order_id = $this->create_order();
 		update_post_meta( $order_id, 'wpsc_email_address', 'not-an-email' );

@@ -829,7 +829,17 @@ check( 'The buyer is sent to the Thank You page of the order', 0 === strpos( $re
 if ( '' !== $redirect_to ) {
 	$thank_you = http_request( 'GET', $redirect_to );
 	check( 'The Thank You page shows the order', 200 === $thank_you['status'] && false !== strpos( $thank_you['body'], $ebook ), response_text( $thank_you ) );
+	//Fixed after 5.3.5 (reported by peaceba): the download links of an unpaid manual checkout order were shown.
+	check(
+		'The Thank You page of the unpaid order doesn\'t show the download link (fixed after 5.3.5)',
+		false === strpos( $thank_you['body'], 'e2e-ebook.pdf' ) && false !== strpos( $thank_you['body'], 'once your payment is confirmed' ),
+		response_text( $thank_you )
+	);
 }
+$instructions = find_email( 'manual@example.com', 'Payment instructions' );
+check( 'The payment instructions email doesn\'t have the download link (fixed after 5.3.5)', $instructions && false !== strpos( $instructions['message'], $ebook ) && false === strpos( $instructions['message'], 'e2e-ebook.pdf' ), json_encode( $instructions ) );
+$seller_notice = find_email( 'notify@example.com', 'New manual checkout order' );
+check( 'The seller notification has the download link', $seller_notice && false !== strpos( $seller_notice['message'], 'e2e-ebook.pdf' ), json_encode( $seller_notice ) );
 
 /*
  * PHP errors on the test site.

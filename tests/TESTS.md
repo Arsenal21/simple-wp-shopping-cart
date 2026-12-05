@@ -77,6 +77,7 @@ its ID is `pp_snap` in the custom field), and the notification is checked agains
 - Rejected without an order: a wrong nonce, an invalid email, manual checkout turned off.
 - The order is placed: pending, with the buyer, the discounted total, the coupon code (fixed after 5.3.4) and the gateway; the buyer gets the payment instructions and the seller the notification;
   the cart ID cookie is removed; the buyer is sent to the Thank You page, which shows the order.
+- The unpaid order's Thank You page and payment instructions email don't have the download link; the seller notification has it (fixed after 5.3.5).
 
 **PHP errors**: a PHP fatal error on the test site fails the tests; the plugin's PHP warnings and notices are listed in the output.
 
@@ -153,7 +154,12 @@ Each one can also be run by hand from the repository folder.
 - The cart page puts the snapshot ID (`pp_snap`) and the cart ID in the PayPal custom field.
 - Saving the cart doesn't change an order that another request marked paid in the meantime (test-cart-storage.php).
 
+**Thank You page** (test-thank-you.php, fixed after 5.3.5, reported by peaceba)
+- An unpaid manual checkout order shows its summary, but not the download links (a note says they are sent once the payment is confirmed).
+- A paid order (manual checkout or PayPal) shows the download links; an unpaid PayPal order shows only the waiting message; no Downloads section without digital items.
+
 **Emails** (test-emails.php, `WPSC_Email_Handler`)
+- The payment instructions email (sent before the order is paid) has no download links; the seller notification keeps them (fixed after 5.3.5).
 - The manual checkout emails: the buyer's payment instructions and the seller notification, with the merge tags and the From header.
 - With HTML emails, both keep the From header and get the Content-Type header and HTML line breaks (fixed after 5.3.4: the buyer email lost its From header).
 - No buyer email without a valid email address (the seller notification is still sent).

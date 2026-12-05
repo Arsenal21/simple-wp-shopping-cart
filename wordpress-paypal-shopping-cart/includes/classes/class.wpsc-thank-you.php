@@ -16,10 +16,11 @@ class WPSC_Thank_You {
 		$billing_address  = get_post_meta( $order_id, 'wpsc_billing_address', true );
 		$wpsc_order_status  = get_post_meta( $order_id, 'wpsc_order_status', true );
         
+		$is_paid = ! empty( $wpsc_order_status ) && 'paid' === strtolower( sanitize_text_field( $wpsc_order_status ) );
+
 		// Check if the order status is confirmed. For the case of PayPal Standard, the order status is not confirmed until the IPN is received.
-        if ($payment_gateway == 'manual'){
-            // skip order status check for manual checkout.
-        } else if ( empty( $wpsc_order_status ) || strtolower( sanitize_text_field($wpsc_order_status) ) != 'paid' ) {
+		// A manual checkout order shows its summary while it waits for the payment, but not the download links (they are shown once it is paid).
+		if ( $payment_gateway != 'manual' && ! $is_paid ) {
 			$output = '';
 			$output .= '<div style="background-color: #FFFFE0; border: 1px solid #E6DB55; padding: 8px  14px;">';
             $output .= '<p>' . __( 'Our system is currently awaiting payment confirmation from the payment gateway. Please wait a few minutes and refresh this page. You may also navigate away, as we will send you an email once the payment confirmation is received.', "wordpress-simple-paypal-shopping-cart" ) . '</p>';
@@ -31,17 +32,20 @@ class WPSC_Thank_You {
 		$purchase_data = ( new DateTime( get_post_field( 'post_date', $order_id ) ) )->format( "j M, Y" );
 
 		$downloadable_items = array();
+		$has_unpaid_downloads = false;
 		$cart_items         = get_post_meta( $order_id, 'wpsc_cart_items', true );
 		$cart_items_array   = array();
-		foreach ( $cart_items as $cart_item ) {
+		foreach ( is_array( $cart_items ) ? $cart_items : array() as $cart_item ) {
 			$cart_items_array[] = array(
 				'product_name' => $cart_item->get_name(),
 				'quantity'     => $cart_item->get_quantity(),
 				'unit_price'   => print_payment_currency( $cart_item->get_price(), WP_CART_CURRENCY_SYMBOL ),
 			);
 
-			// Check and collect downloadable files data.
-			if ( ! empty( $cart_item->get_file_url() ) ) {
+			// Check and collect downloadable files data. The download links are only shown for a paid order.
+			if ( ! empty( $cart_item->get_file_url() ) && ! $is_paid ) {
+				$has_unpaid_downloads = true;
+			} elseif ( ! empty( $cart_item->get_file_url() ) ) {
 				$downloadable_items[] = array(
 					'product_name' => $cart_item->get_name(),
 					'file_url'     => $cart_item->get_file_url(),
@@ -133,6 +137,11 @@ class WPSC_Thank_You {
 					<?php } ?>
                     </tbody>
                 </table>
+			<?php } ?>
+
+			<?php if ( $has_unpaid_downloads ) { ?>
+                <h4><?php esc_html_e( "Downloads", "wordpress-simple-paypal-shopping-cart" ); ?></h4>
+                <p class="wpsc-order-downloads-pending"><?php esc_html_e( "The download links will be sent to you by email once your payment is confirmed.", "wordpress-simple-paypal-shopping-cart" ); ?></p>
 			<?php } ?>
 
 			<?php if ( ! empty( $shipping_address ) ) { ?>

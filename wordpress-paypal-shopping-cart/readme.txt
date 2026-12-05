@@ -242,6 +242,8 @@ None
 == Changelog ==
 
 = WIP - 5.3.6 =
+- The download links of digital products are no longer shown on the Thank You page, or in the payment instructions email, for a manual checkout order that isn't paid yet. They are sent when the order is marked as paid.
+- The admin order actions (mark as paid, resend the sale email) now also check that the user can manage the orders.
 - PayPal Standard orders now record what the buyer paid for, even if the buyer changes the cart (for example in another browser tab) before PayPal's payment notification arrives.
 - An order that is already paid can no longer be changed by a cart update that was still in progress when the payment was recorded.
 - PayPal Checkout (PPCP) now sends the product's item number to PayPal as the item SKU, so it shows in the PayPal transaction details.

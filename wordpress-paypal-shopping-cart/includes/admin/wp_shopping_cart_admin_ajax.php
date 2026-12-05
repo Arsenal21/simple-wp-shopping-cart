@@ -12,7 +12,20 @@ class WPSC_Admin_Ajax {
         add_action("wp_ajax_wpsc_mark_order_confirm", array($this, 'wpsc_mark_order_confirm'));
     }
 
+    /**
+     * Only users who can manage the orders may use the order actions (the same permission as the orders menu).
+     */
+    private function check_orders_permission() {
+        $orders_menu_permission = apply_filters( 'wpsc_orders_menu_permission', 'manage_options' );
+        if ( ! current_user_can( $orders_menu_permission ) ) {
+            wp_send_json_error( array(
+                "message" => __( 'You do not have permission to do this.', 'wordpress-simple-paypal-shopping-cart' ),
+            ) );
+        }
+    }
+
     public function wpsc_resend_sale_notification_email(){
+        $this->check_orders_permission();
         if ( !isset($_POST['nonce']) || !wp_verify_nonce( $_POST['nonce'], 'wpsc_resend_sale_notification_email') ){
             wp_send_json_error(array(
                 "message" => __( 'Nonce verification failed!', 'wordpress-simple-paypal-shopping-cart' ),
@@ -42,6 +55,7 @@ class WPSC_Admin_Ajax {
     }
 
 	public function wpsc_mark_order_confirm() {
+		$this->check_orders_permission();
 		if ( !isset($_POST['nonce']) || !wp_verify_nonce( $_POST['nonce'], 'wpsc_mark_order_confirm') ){
 			wp_send_json_error(array(
 				"message" => __( 'Nonce verification failed!', 'wordpress-simple-paypal-shopping-cart' ),
