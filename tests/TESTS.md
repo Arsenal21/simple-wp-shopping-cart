@@ -38,7 +38,8 @@ The PHPUnit bootstrap sets the currency (USD, `$`) before the plugin loads, beca
 The site is set up with WP-CLI; [e2e/setup-site.php](e2e/setup-site.php) saves the settings (PayPal sandbox, base shipping $1, coupons,
 manual checkout, the emails) and creates the coupon `E2E10` (10%), the shop page (a shirt for $20 + $2 shipping with the variations
 `Small` and `Large::5`, an ebook for $9.99 with a file URL) and the cart page.
-[e2e/mu-plugin-e2e-fakes.php](e2e/mu-plugin-e2e-fakes.php) answers the PayPal IPN verification (`VERIFIED` only for `verify_sign=e2e-verified`),
+[e2e/mu-plugin-e2e-fakes.php](e2e/mu-plugin-e2e-fakes.php) answers the PayPal IPN verification (`VERIFIED` only for `verify_sign=e2e-verified`
+and the fixtures' `TEST-VERIFY-SIGN-NOT-REAL`), records the IPN data passed to add-ons,
 keeps the emails instead of sending them, blocks other outgoing HTTP requests, and has a "gadget" class that records it if an object of it is ever created.
 [e2e/get-cart.php](e2e/get-cart.php) reads a saved cart with the plugin's code (`wp eval-file`).
 There is no browser: the runner adds the selected variation to the product name like the `ReadForm()` script does.
@@ -72,6 +73,14 @@ its ID is `pp_snap` in the custom field), and the notification is checked agains
 - The buyer adds an item in another tab: the payment is still recorded (before, the cart total was more than the payment, so it was rejected),
   with only the item that was paid for; the next add to cart starts a new cart.
 - A notification without a snapshot ID (a form shown before the update) or with an ID that doesn't exist is checked against the cart, as before.
+
+**PayPal IPN from a live PayPal sample** (the anonymized real IPN in [fixtures/paypal-ipn/cart-live.txt](fixtures/paypal-ipn/cart-live.txt),
+a live 2-item cart payment; see the [fixtures README](fixtures/paypal-ipn/README.md) for the placeholders). The steps of the 5.3.6 test card:
+two items go to PayPal, the buyer adds a third item in another tab, then PayPal's notification arrives.
+- Rejected: lower item amounts, paid to another PayPal account.
+- The plugin sends it back to PayPal unchanged (`windows-1252` charset, the transaction ID, `verify_sign`); the order is paid with the 2 items,
+  the total and the shipping that were paid for (not the item added in another tab); the buyer email lists them; the same IPN again sends no more emails.
+- The item names passed to add-ons (`wpsc_paypal_ipn_processed`) keep the "+" of a variation price (fixed after 5.3.5: they were URL-decoded twice).
 
 **Manual checkout**
 - Rejected without an order: a wrong nonce, an invalid email, manual checkout turned off.

@@ -458,6 +458,48 @@ function send_ipn( $ipn ) {
 	return $response;
 }
 
+/**
+ * The placeholder values of a PayPal IPN fixture (tests/fixtures/paypal-ipn/) for the PayPal Standard form on the cart page:
+ * what PayPal sends for that payment. $changes replaces some of them (raw values, they are URL-encoded by send_fixture_ipn()).
+ */
+function fixture_ipn_values( $paypal_form, $txn_id, $changes = array() ) {
+	$f = $paypal_form['fields'];
+	parse_str( urldecode( $f['custom'] ), $custom );
+	$shipping = isset( $f['shipping_1'] ) ? (float) $f['shipping_1'] : 0;
+	$values   = array(
+		'{PAYER_EMAIL}'    => 'buyer@example.com',
+		'{RECEIVER_EMAIL}' => $f['business'],
+		'{TXN_ID}'         => $txn_id,
+		'{CART_ID}'        => isset( $custom['wp_cart_id'] ) ? $custom['wp_cart_id'] : '',
+		'{SNAPSHOT_ID}'    => isset( $custom['pp_snap'] ) ? $custom['pp_snap'] : '',
+		'{SHIPPING}'       => number_format( $shipping, 2, '.', '' ),
+		'{CURRENCY}'       => $f['currency_code'],
+	);
+	$total = $shipping;
+	foreach ( array( 1, 2 ) as $i ) {
+		$item_total = round( (float) $f[ 'amount_' . $i ] * (int) $f[ 'quantity_' . $i ], 2 );
+		$total     += $item_total;
+		$values[ '{ITEM_NAME_' . $i . '}' ]   = $f[ 'item_name_' . $i ];
+		$values[ '{ITEM_NUMBER_' . $i . '}' ] = $f[ 'item_number_' . $i ];
+		$values[ '{QUANTITY_' . $i . '}' ]    = $f[ 'quantity_' . $i ];
+		$values[ '{AMOUNT_' . $i . '}' ]      = number_format( $item_total, 2, '.', '' );
+	}
+	$values['{TOTAL}'] = number_format( $total, 2, '.', '' );
+	return array_merge( $values, $changes );
+}
+
+/** Sends a PayPal IPN made from an anonymized real IPN (tests/fixtures/paypal-ipn/), like PayPal does (no browser cookies). */
+function send_fixture_ipn( $fixture_file, $values ) {
+	global $cookie_jar;
+	$fixture = trim( file_get_contents( dirname( __DIR__ ) . '/fixtures/paypal-ipn/' . $fixture_file ) );
+	$body    = strtr( $fixture, array_map( 'urlencode', $values ) );
+	$session = $cookie_jar;
+	use_session( null );
+	$response = http_request( 'POST', '/?simple_cart_ipn=1', $body, array( 'Content-Type: application/x-www-form-urlencoded' ) );
+	use_session( $session );
+	return $response;
+}
+
 /** Opens the cart page and submits one of its forms (with $field, and $value when given), with these field changes. */
 function submit_cart_form( $field, $value, $changes ) {
 	global $ids;
@@ -775,6 +817,57 @@ foreach ( array(
 	$cart = get_cart( $cart_id );
 	check( "A notification {$label} is checked against the cart, and marks the order paid", 'Paid' === $cart['order_status'] && array( $shirt_small => '1 x 20' ) === cart_summary( $cart ), $cart['order_status'] . ' ' . json_encode( cart_summary( $cart ) ) );
 }
+
+/*
+ * A real PayPal IPN (anonymized, tests/fixtures/paypal-ipn/cart-live.txt: a live 2-item cart payment from 2026-12-06), filled in with the values of a test cart.
+ * The same steps as the 5.3.6 test card: two items go to PayPal, the buyer adds another item in another tab, then PayPal's notification arrives.
+ */
+section( 'PayPal IPN from a live PayPal sample' );
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Large::5' ) );
+add_to_cart( 'E2E Ebook' );
+$cart_id     = cookie_value( 'simple_cart_id' );
+$paypal_form = get_paypal_form( http_request( 'GET', $ids['cart_url'] ) );
+$values      = fixture_ipn_values( $paypal_form, 'E2E-LIVE-SAMPLE-1' );
+check( 'The PayPal form has 2 items, like the live sample', isset( $paypal_form['fields']['item_name_2'] ) && ! isset( $paypal_form['fields']['item_name_3'] ) && '' !== $values['{SNAPSHOT_ID}'], json_encode( $paypal_form['fields'] ) );
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) ); //In another tab, while PayPal's notification is on its way.
+check( 'The buyer added a third item in another tab', 3 === count( get_cart( $cart_id )['items'] ) );
+
+reset_fakes();
+delete_site_option_value( 'wpsc_e2e_processed_ipn' );
+send_fixture_ipn( 'cart-live.txt', array_merge( $values, array( '{AMOUNT_1}' => '0.01', '{AMOUNT_2}' => '0.01', '{TOTAL}' => '3.02' ) ) );
+check( 'The live sample with lower item amounts doesn\'t mark the order paid', 'Paid' !== get_cart( $cart_id )['order_status'] && 0 === count( emails() ) );
+send_fixture_ipn( 'cart-live.txt', array_merge( $values, array( '{RECEIVER_EMAIL}' => 'attacker@example.com' ) ) );
+check( 'The live sample paid to another PayPal account doesn\'t mark the order paid', 'Paid' !== get_cart( $cart_id )['order_status'] && 0 === count( emails() ) );
+
+$response = send_fixture_ipn( 'cart-live.txt', $values );
+$paypal_requests = get_site_option_value( 'wpsc_e2e_paypal_requests' );
+$verification    = is_array( $paypal_requests ) ? end( $paypal_requests ) : null;
+check(
+	'The plugin sends the live sample back to PayPal to verify it, unchanged',
+	200 === $response['status'] && $verification && '_notify-validate' === $verification['body']['cmd'] && 'windows-1252' === $verification['body']['charset']
+		&& 'E2E-LIVE-SAMPLE-1' === $verification['body']['txn_id'] && 'TEST-VERIFY-SIGN-NOT-REAL' === $verification['body']['verify_sign'],
+	json_encode( $verification )
+);
+$cart  = get_cart( $cart_id );
+$order = $cart['cart_cpt_id'];
+check( 'The order is paid', 'Paid' === $cart['order_status'], $cart['order_status'] );
+check( 'The order has the 2 items that were paid for, not the item added in another tab', array( $ebook => '1 x 9.99', $shirt_large => '1 x 25' ) === cart_summary( $cart ), json_encode( cart_summary( $cart ) ) );
+check( 'The order has the total and the shipping that were paid', '37.99' === post_meta( $order, 'wpsc_total_amount' ) && '3.00' === post_meta( $order, 'wpsc_shipping_amount' ), post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_shipping_amount' ) );
+$buyer_email = find_email( 'buyer@example.com', 'Thank you for the purchase' );
+check(
+	'The buyer email lists the 2 items that were paid for',
+	$buyer_email && false !== strpos( $buyer_email['message'], $shirt_large . ' x 1' ) && false !== strpos( $buyer_email['message'], $ebook . ' x 1' ) && false === strpos( $buyer_email['message'], $shirt_small ),
+	json_encode( $buyer_email )
+);
+$processed = get_site_option_value( 'wpsc_e2e_processed_ipn' );
+check(
+	'The item names passed to add-ons keep the "+" of the variation (fixed after 5.3.5: they were decoded twice)',
+	is_array( $processed ) && $paypal_form['fields']['item_name_1'] === $processed['item_name1'] && $paypal_form['fields']['item_name_2'] === $processed['item_name2'],
+	json_encode( is_array( $processed ) ? array( $processed['item_name1'], $processed['item_name2'] ) : $processed )
+);
+send_fixture_ipn( 'cart-live.txt', $values );
+check( 'The same live sample again sends no more emails', 2 === count( emails() ), json_encode( emails() ) );
 
 /*
  * Manual checkout.
