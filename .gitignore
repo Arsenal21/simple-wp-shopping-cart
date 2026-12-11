@@ -6,6 +6,8 @@ wordpress-paypal-shopping-cart/wspsc-debug-log-*.txt
 
 wordpress-paypal-shopping-cart.zip
 
+/.claude/settings.local.json
+
 /tests/phpunit/vendor
 /tests/phpunit/composer.lock
 /tests/phpunit/.phpunit.result.cache
