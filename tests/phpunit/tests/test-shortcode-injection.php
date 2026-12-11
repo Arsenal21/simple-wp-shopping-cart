@@ -40,15 +40,18 @@ class Test_Shortcode_Injection extends WP_UnitTestCase {
 	private function assert_shortcode_did_not_run( $output ) {
 		$this->assertSame( array(), self::$runs, 'The shortcode in the item name ran.' );
 		$this->assertStringNotContainsString( 'MARKER_OUTPUT', $output );
-		$this->assertStringContainsString( '&#91;wpsc_test_marker run=r825626 b=two&#93;', $output, 'The item name must still be shown (with the brackets encoded).' );
+		$this->assertStringContainsString( '&#x5B;wpsc_test_marker run=r825626 b=two&#x5D;', $output, 'The item name must still be shown (with the brackets encoded).' );
 	}
 
 	public function test_neutralize_shortcodes() {
-		$this->assertSame( '&#91;wpsc_test_marker a=1&#93;', wpsc_neutralize_shortcodes( '[wpsc_test_marker a=1]' ) );
-		$this->assertSame( '<a>&#91;audio src=x&#93;</a>', wpsc_neutralize_shortcodes( '<a>[audio src=x]</a>' ), 'A core shortcode must be made inert too.' );
+		$this->assertSame( '&#x5B;wpsc_test_marker a=1&#x5D;', wpsc_neutralize_shortcodes( '[wpsc_test_marker a=1]' ) );
+		$this->assertSame( '<a>&#x5B;audio src=x&#x5D;</a>', wpsc_neutralize_shortcodes( '<a>[audio src=x]</a>' ), 'A core shortcode must be made inert too.' );
 		$this->assertSame( 'var items = [{a: 1}, []];', wpsc_neutralize_shortcodes( 'var items = [{a: 1}, []];' ), 'JavaScript arrays must not change.' );
 		$this->assertSame( '[not_a_registered_tag x=1]', wpsc_neutralize_shortcodes( '[not_a_registered_tag x=1]' ) );
 		$this->assertSame( 'E2E Shirt (Large +$5)', wpsc_neutralize_shortcodes( 'E2E Shirt (Large +$5)' ) );
+		//do_shortcode() turns &#91; and &#93; back into brackets at its end, so the inert form must survive a do_shortcode() call.
+		$this->assertSame( '<p>[wpsc_other]&#x5B;wpsc_test_marker a=1&#x5D;</p>', do_shortcode( '<p>[wpsc_other]' . wpsc_neutralize_shortcodes( '[wpsc_test_marker a=1]' ) . '</p>' ) );
+		$this->assertSame( array(), self::$runs );
 	}
 
 	/**
@@ -75,6 +78,7 @@ class Test_Shortcode_Injection extends WP_UnitTestCase {
 	public function test_the_thank_you_page_does_not_run_a_shortcode_in_an_item_name() {
 		$cart = WPSC_Test_Helper::set_up_cart( array( WPSC_Test_Helper::make_item( self::PAYLOAD, '9.99' ) ) );
 		update_post_meta( $cart->get_cart_cpt_id(), 'wpsc_order_status', 'Paid' );
+		update_post_meta( $cart->get_cart_cpt_id(), 'wpsc_total_amount', '9.99' );
 		$_GET['cart_id']  = $cart->get_cart_id();
 		$_GET['_wpnonce'] = wp_create_nonce( 'wpsc_thank_you_nonce_action' );
 

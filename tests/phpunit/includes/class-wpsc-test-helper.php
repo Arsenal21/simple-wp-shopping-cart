@@ -14,6 +14,7 @@ class WPSC_Test_Helper {
 		$item->set_price_orig( $price );
 		$item->set_quantity( $quantity );
 		$item->set_shipping( $shipping );
+		$item->set_cart_link( 'https://example.com/shop/' ); //The add to cart handler always sets it (the cart prints it with esc_url()).
 		foreach ( $props as $prop => $value ) {
 			$item->{'set_' . $prop}( $value );
 		}

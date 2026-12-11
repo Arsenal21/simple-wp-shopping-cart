@@ -696,7 +696,8 @@ function print_payment_currency( $price, $symbol, $decimal = '.' ) {
     if ( ! empty( $formatted_price ) ) {
 		return $formatted_price;
 	}
-	$formatted_price = $symbol . number_format( $price, 2, $decimal, ',' );
+	// (float): an empty or missing amount ('') is a TypeError for number_format() on PHP 8.
+	$formatted_price = $symbol . number_format( (float) $price, 2, $decimal, ',' );
 	return $formatted_price;
 }
 
