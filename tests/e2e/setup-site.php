@@ -29,6 +29,10 @@ $settings = array(
 	'wpsc_send_seller_manual_checkout_notification_email'   => '1',
 	'wpsc_seller_manual_checkout_notification_email_subject' => 'New manual checkout order',
 	'wpsc_seller_manual_checkout_notification_email_body'   => "Order {order_id}\n\n{product_details}",
+	//Stripe Checkout in test mode (sandbox) with test keys: the fake Stripe API doesn't check them, but the SDK needs a key.
+	//The Stripe checkout button is turned on by the Stripe tests only (wpspc_enable_stripe_checkout).
+	'wpspc_stripe_test_secret_key'                          => 'sk_test_e2e',
+	'wpspc_stripe_test_publishable_key'                     => 'pk_test_e2e',
 );
 foreach ( $settings as $name => $value ) {
 	update_option( $name, $value );

@@ -116,6 +116,14 @@ class stripe_ipn_handler {
 			}
 		}
 
+		// One payment can complete only one order: refuse a charge that is already on another order.
+		$orders_with_txn = array_diff( wpsc_get_order_ids_by_txn_id( (string) $txn_id ), array( (int) $post_id ) );
+		if ( ! empty( $orders_with_txn ) ) {
+			$error_msg = 'Error! This transaction (' . $txn_id . ') was already used for another order (' . implode( ', ', $orders_with_txn ) . '). This request will not be processed.';
+			$this->debug_log( $error_msg, false );
+			wp_die( esc_html__( 'Error! This payment was already used for another order.', 'wordpress-simple-paypal-shopping-cart' ) );
+		}
+
 		//Validate prices
 		$orig_individual_item_total = 0;
 		foreach ( $orig_cart_items as $item ) {
@@ -348,7 +356,16 @@ class stripe_ipn_handler {
 				wp_die(esc_html($error_msg));				
 			}
 
-            //ref_id matched
+            // The checkout session must be the one created for this visitor's cart: its client_reference_id is the cart ID it was
+            // created for. Otherwise a paid session could be replayed (its csid) to complete other carts without paying.
+            $session_cart_id = isset( $sess->client_reference_id ) ? (string) $sess->client_reference_id : '';
+            $visitor_cart_id = (string) WPSC_Cart::get_instance()->get_cart_id();
+            if ( '' === $session_cart_id || ! hash_equals( $session_cart_id, (string) $this->cart_id ) || ! hash_equals( $session_cart_id, $visitor_cart_id ) ) {
+                $error_msg = 'Error! This Stripe checkout session was not created for this cart. Session cart ID: ' . $session_cart_id . '. Cart ID: ' . $visitor_cart_id . '. This request will not be processed.';
+                $this->debug_log( $error_msg, false );
+                wp_die( esc_html__( 'Error! This Stripe checkout session was not created for this cart.', 'wordpress-simple-paypal-shopping-cart' ) );
+            }
+
             $pi_id = $sess->payment_intent;
             $pi = \Stripe\PaymentIntent::retrieve( $pi_id );
             

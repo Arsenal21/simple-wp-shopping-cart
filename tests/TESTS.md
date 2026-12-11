@@ -83,6 +83,14 @@ two items go to PayPal, the buyer adds a third item in another tab, then PayPal'
   the total and the shipping that were paid for (not the item added in another tab); the buyer email lists them; the same IPN again sends no more emails.
 - The item names passed to add-ons (`wpsc_paypal_ipn_processed`) keep the "+" of a variation price (fixed after 5.3.5: they were URL-decoded twice).
 
+**Stripe Checkout** (with the fake Stripe API in mu-plugin-e2e-fakes.php: Checkout Sessions, PaymentIntents, charges, for the Stripe PHP SDK)
+- The Stripe button on the cart page creates a Checkout Session for the cart (its client_reference_id), for the items and the shipping, in USD,
+  with the success URL back to the plugin (the cart ID and the session ID).
+- The return from Stripe after the payment: the order is paid with the charge ID, the total, the buyer and the gateway; the emails are sent;
+  the cart ID cookie is removed; the buyer is redirected to the Thank You page.
+- Rejected (fixed after 5.3.6, a security report): the paid session replayed by another visitor for a new cart (with either cart ID in the URL),
+  a charge that already completed another order. A session that isn't paid doesn't mark the order paid. The cart's own paid session then works.
+
 **Manual checkout**
 - Rejected without an order: a wrong nonce, an invalid email, manual checkout turned off.
 - The order is placed: pending, with the buyer, the discounted total, the coupon code (fixed after 5.3.4) and the gateway; the buyer gets the payment instructions and the seller the notification;
@@ -215,5 +223,5 @@ PHPUnit
 - The payment processing after checkout (PayPal, Stripe, manual checkout): the order, the emails, the email merge tags.
 
 Endpoint tests
-- Stripe checkout (`wpsc_stripe_create_checkout_session` and the `simple_cart_stripe_ipn` return) with a fake Stripe API, and the PayPal PPCP checkout.
+- Stripe Checkout: tax rates, automatic tax, a coupon, shipping by region. The PayPal PPCP checkout.
 - Shipping and tax by region, store pickup and the terms and conditions on the cart page.

@@ -242,6 +242,7 @@ None
 == Changelog ==
 
 = WIP - 5.3.7 =
+- Stripe Checkout: the payment return now checks that the Stripe checkout session was created for the visitor's cart, and that its payment hasn't already completed another order. Before, a paid checkout session could be reused to mark other orders as paid.
 - The product name of an add to cart request can no longer contain the characters [, ], < or > (the same rule as for the product name in the shortcode). The shopping cart and the order summary also no longer run a shortcode that is in an item name (for example with the Shopping Cart block).
 
 = 5.3.6 =

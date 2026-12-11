@@ -500,6 +500,78 @@ function send_fixture_ipn( $fixture_file, $values ) {
 	return $response;
 }
 
+/** The fake Stripe API's data (see mu-plugin-e2e-fakes.php). */
+function stripe_state() {
+	$state = get_site_option_value( 'wpsc_e2e_stripe' );
+	return is_array( $state ) ? $state : array(
+		'next'            => 1,
+		'sessions'        => array(),
+		'payment_intents' => array(),
+		'charges'         => array(),
+		'requests'        => array(),
+	);
+}
+
+/**
+ * Pays a Checkout Session in the fake Stripe API, like the buyer does on the Stripe Checkout page:
+ * a succeeded PaymentIntent with one charge for the session's total.
+ *
+ * @return array The PaymentIntent ID and the charge ID.
+ */
+function stripe_pay_session( $session_id, $email ) {
+	$state   = stripe_state();
+	$number  = $state['next']++;
+	$session = $state['sessions'][ $session_id ];
+	$pi_id   = 'pi_e2e_' . $number;
+	$ch_id   = 'ch_e2e_' . $number;
+	$state['payment_intents'][ $pi_id ] = array(
+		'id'              => $pi_id,
+		'object'          => 'payment_intent',
+		'amount'          => $session['amount_total'],
+		'amount_received' => $session['amount_total'],
+		'currency'        => $session['currency'],
+		'status'          => 'succeeded',
+		'latest_charge'   => $ch_id,
+		'created'         => time(),
+		'metadata'        => array(),
+		'shipping'        => null,
+	);
+	$state['charges'][ $ch_id ] = array(
+		'id'              => $ch_id,
+		'object'          => 'charge',
+		'amount'          => $session['amount_total'],
+		'currency'        => $session['currency'],
+		'status'          => 'succeeded',
+		'paid'            => true,
+		'payment_intent'  => $pi_id,
+		'billing_details' => array(
+			'email'   => $email,
+			'name'    => 'Stripe Buyer',
+			'phone'   => null,
+			'address' => null,
+		),
+	);
+	$state['sessions'][ $session_id ]['payment_status'] = 'paid';
+	$state['sessions'][ $session_id ]['status']         = 'complete';
+	$state['sessions'][ $session_id ]['payment_intent'] = $pi_id;
+	set_site_option_value( 'wpsc_e2e_stripe', $state );
+	return array( $pi_id, $ch_id );
+}
+
+/** Clicks the Stripe checkout button on the cart page: the request that creates the Checkout Session. */
+function stripe_create_session() {
+	global $ids;
+	$page = http_request( 'GET', $ids['cart_url'] );
+	$form = get_forms( $page['body'], 'wpsc-stripe-payment-form' );
+	$custom = isset( $form[0]['fields']['custom'] ) ? $form[0]['fields']['custom'] : '';
+	return http_request( 'POST', '/wp-admin/admin-ajax.php', array( 'action' => 'wpsc_stripe_create_checkout_session', 'custom' => $custom ) );
+}
+
+/** The return from Stripe Checkout (the session's success URL). */
+function stripe_return( $cart_id, $session_id ) {
+	return http_request( 'GET', '/?simple_cart_stripe_ipn=1&ref_id=' . rawurlencode( $cart_id ) . '&csid=' . rawurlencode( $session_id ) );
+}
+
 /** Opens the cart page and submits one of its forms (with $field, and $value when given), with these field changes. */
 function submit_cart_form( $field, $value, $changes ) {
 	global $ids;
@@ -878,6 +950,71 @@ check(
 );
 send_fixture_ipn( 'cart-live.txt', $values );
 check( 'The same live sample again sends no more emails', 2 === count( emails() ), json_encode( emails() ) );
+
+/*
+ * Stripe Checkout (with the fake Stripe API). The buyer clicks the Stripe button on the cart page (an AJAX request creates a Checkout Session),
+ * pays on the Stripe Checkout page (here: the runner marks the session paid), and Stripe sends the buyer back to the success URL,
+ * where the plugin gets the session, its PaymentIntent and charge from Stripe and completes the order.
+ */
+section( 'Stripe Checkout' );
+set_site_option_value( 'wpspc_enable_stripe_checkout', '1' );
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Large::5' ) );
+$cart_a   = cookie_value( 'simple_cart_id' );
+$response = stripe_create_session();
+$session_a = is_array( $response['json'] ) && isset( $response['json']['session_id'] ) ? $response['json']['session_id'] : '';
+check( 'The Stripe button creates a Checkout Session', '' !== $session_a, response_text( $response ) );
+$session = isset( stripe_state()['sessions'][ $session_a ] ) ? stripe_state()['sessions'][ $session_a ] : array();
+check(
+	'The Checkout Session is for this cart, for the item and the shipping (25.00 + 3.00), in USD',
+	$session && $cart_a === $session['client_reference_id'] && 2800 === $session['amount_total'] && 'usd' === $session['currency'],
+	json_encode( $session )
+);
+check(
+	'Stripe sends the buyer back to the plugin with the cart ID and the session ID',
+	$session && false !== strpos( $session['success_url'], 'simple_cart_stripe_ipn=1' ) && false !== strpos( $session['success_url'], 'ref_id=' . $cart_a ) && false !== strpos( $session['success_url'], 'csid=' . $session_a ),
+	$session ? $session['success_url'] : ''
+);
+
+reset_fakes();
+list( $pi_a, $charge_a ) = stripe_pay_session( $session_a, 'stripe-buyer@example.com' );
+$response = stripe_return( $cart_a, $session_a );
+$cart     = get_cart( $cart_a );
+$order_a  = $cart['cart_cpt_id'];
+check( 'The return from Stripe redirects the buyer to the Thank You page of the order', false !== strpos( $response['location'], 'cart_id=' . $cart_a ), response_text( $response ) . ' Location: ' . $response['location'] );
+check( 'The order is paid', 'Paid' === $cart['order_status'] && 'publish' === $cart['post_status'], $cart['order_status'] );
+check( 'The order has the charge ID, the total, the buyer and the gateway', $charge_a === post_meta( $order_a, 'wpsc_txn_id' ) && '28.00' === post_meta( $order_a, 'wpsc_total_amount' ) && 'stripe-buyer@example.com' === post_meta( $order_a, 'wpsc_email_address' ) && 'stripe' === post_meta( $order_a, 'wpsc_payment_gateway' ), post_meta( $order_a, 'wpsc_txn_id' ) . ' / ' . post_meta( $order_a, 'wpsc_total_amount' ) . ' / ' . post_meta( $order_a, 'wpsc_payment_gateway' ) );
+check( 'The buyer and the seller get their emails', null !== find_email( 'stripe-buyer@example.com', 'Thank you for the purchase' ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ), json_encode( emails() ) );
+check( 'The cart ID cookie is removed after the payment', null === cookie_value( 'simple_cart_id' ) );
+$emails_after_payment = count( emails() );
+
+//The report after 5.3.6: the paid session replayed (its return URL) by another visitor with a new cart.
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) );
+$cart_b   = cookie_value( 'simple_cart_id' );
+$response = stripe_return( $cart_a, $session_a );
+check( 'Replaying a paid Checkout Session for another cart is rejected (fixed after 5.3.6)', false !== strpos( $response['body'], 'not created for this cart' ) && 'Paid' !== get_cart( $cart_b )['order_status'], response_text( $response ) );
+$response = stripe_return( $cart_b, $session_a );
+check( '... also with the other cart\'s ID in the URL', false !== strpos( $response['body'], 'not created for this cart' ) && 'Paid' !== get_cart( $cart_b )['order_status'], response_text( $response ) );
+check( '... and no emails are sent', $emails_after_payment === count( emails() ), json_encode( emails() ) );
+
+$response  = stripe_create_session();
+$session_b = is_array( $response['json'] ) && isset( $response['json']['session_id'] ) ? $response['json']['session_id'] : '';
+$response  = stripe_return( $cart_b, $session_b );
+check( 'Returning from a Checkout Session that isn\'t paid doesn\'t mark the order paid', '' !== $session_b && 'Paid' !== get_cart( $cart_b )['order_status'] && $emails_after_payment === count( emails() ), response_text( $response ) );
+
+//A session for this cart, but with the payment of another order (one payment can complete only one order).
+$state = stripe_state();
+$state['sessions']['cs_e2e_reused_payment'] = array_merge( $state['sessions'][ $session_b ], array( 'id' => 'cs_e2e_reused_payment', 'payment_status' => 'paid', 'status' => 'complete', 'payment_intent' => $pi_a ) );
+set_site_option_value( 'wpsc_e2e_stripe', $state );
+$response = stripe_return( $cart_b, 'cs_e2e_reused_payment' );
+check( 'A charge that already completed another order is rejected (fixed after 5.3.6)', false !== strpos( $response['body'], 'already used for another order' ) && 'Paid' !== get_cart( $cart_b )['order_status'], response_text( $response ) );
+
+stripe_pay_session( $session_b, 'second-buyer@example.com' );
+$response = stripe_return( $cart_b, $session_b );
+check( 'The cart\'s own paid session then completes its order', 'Paid' === get_cart( $cart_b )['order_status'] && null !== find_email( 'second-buyer@example.com', 'Thank you for the purchase' ), response_text( $response ) );
+check( 'The first order still has its own payment', $charge_a === post_meta( $order_a, 'wpsc_txn_id' ) && 'Paid' === get_cart( $cart_a )['order_status'] );
+set_site_option_value( 'wpspc_enable_stripe_checkout', '' );
 
 /*
  * Manual checkout.

@@ -419,6 +419,37 @@ function wpsc_get_cart_cpt_id_by_cart_id( $cart_id ) {
 	return 0; // Not found
 }
 
+/**
+ * The cart orders that already have this payment transaction ID (for example a Stripe charge ID), so one payment can't complete
+ * more than one order.
+ *
+ * @param string $txn_id The transaction ID.
+ *
+ * @return int[] The order post IDs.
+ */
+function wpsc_get_order_ids_by_txn_id( $txn_id ) {
+	if ( ! is_string( $txn_id ) || '' === $txn_id ) {
+		return array();
+	}
+	$query = new WP_Query(
+		array(
+			'post_type'      => WPSC_Cart::POST_TYPE,
+			'posts_per_page' => 10,
+			'fields'         => 'ids',
+			'post_status'    => array( 'publish', 'pending', 'draft', 'auto-draft', 'future', 'private', 'inherit', 'trash' ),
+			'no_found_rows'  => true,
+			'meta_query'     => array(
+				array(
+					'key'     => 'wpsc_txn_id',
+					'value'   => $txn_id,
+					'compare' => '=',
+				),
+			),
+		)
+	);
+	return array_map( 'intval', $query->posts );
+}
+
 function wpsc_get_variation_price_separator(){
 	return apply_filters('wpsc_variation_price_separator', '::');
 }

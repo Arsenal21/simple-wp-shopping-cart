@@ -4,8 +4,11 @@
  *
  * - A fake PayPal IPN verification: the plugin sends the payment notification back to PayPal (cmd=_notify-validate)
  *   with wp_safe_remote_post(). This answers "VERIFIED" when the notification has one of WPSC_E2E_PAYPAL_VERIFIED_SIGNS as verify_sign,
- *   and "INVALID" otherwise (like PayPal does for a notification it didn't send).
- * - Keeps the IPN data that the plugin passes to add-ons after a payment in the 'wpsc_e2e_processed_ipn' option. The requests are kept in the 'wpsc_e2e_paypal_requests' option.
+ *   and "INVALID" otherwise (like PayPal does for a notification it didn't send). The requests are kept in the 'wpsc_e2e_paypal_requests' option.
+ * - Keeps the IPN data that the plugin passes to add-ons after a payment in the 'wpsc_e2e_processed_ipn' option.
+ * - A fake Stripe API for the Stripe PHP SDK (Checkout Sessions, PaymentIntents, charges), kept in the 'wpsc_e2e_stripe' option.
+ *   The runner "pays" a Checkout Session by changing that option (there is no browser and no Stripe Checkout page).
+ * - A shortcode, [wpsc_e2e_marker], that sets the 'wpsc_e2e_marker_ran' option when it runs.
  * - Keeps the emails the site sends in the 'wpsc_e2e_emails' option instead of sending them.
  * - WPSC_E2E_Gadget: a class with a __wakeup() method (like the "gadget" classes an attacker looks for in other plugins).
  *   If an object of it is ever created from saved data, the 'wpsc_e2e_gadget_woken' option is set.
@@ -85,4 +88,121 @@ add_filter(
 	},
 	10,
 	2
+);
+
+/*
+ * The fake Stripe API.
+ */
+function wpsc_e2e_stripe_state() {
+	$state = get_option( 'wpsc_e2e_stripe' );
+	if ( ! is_array( $state ) ) {
+		$state = array(
+			'next'            => 1,
+			'sessions'        => array(),
+			'payment_intents' => array(),
+			'charges'         => array(),
+			'requests'        => array(),
+		);
+	}
+	return $state;
+}
+
+function wpsc_e2e_stripe_not_found( $what ) {
+	return array(
+		404,
+		array(
+			'error' => array(
+				'type'    => 'invalid_request_error',
+				'code'    => 'resource_missing',
+				'message' => 'No such ' . $what,
+			),
+		),
+	);
+}
+
+/**
+ * Answers a Stripe API request of the plugin.
+ *
+ * @return array HTTP status code, response body (array).
+ */
+function wpsc_e2e_stripe_handle( $method, $url, $params ) {
+	$state = wpsc_e2e_stripe_state();
+	$path  = (string) wp_parse_url( $url, PHP_URL_PATH );
+	$state['requests'][] = strtoupper( $method ) . ' ' . $path;
+	$result = wpsc_e2e_stripe_not_found( 'endpoint: ' . $path );
+
+	if ( 'post' === strtolower( $method ) && '/v1/checkout/sessions' === $path ) {
+		//A Checkout Session for the cart: the line items and the shipping, as the plugin sends them.
+		$number   = $state['next']++;
+		$total    = 0;
+		$currency = 'usd';
+		foreach ( isset( $params['line_items'] ) ? (array) $params['line_items'] : array() as $line ) {
+			$total   += (int) $line['price_data']['unit_amount'] * (int) $line['quantity'];
+			$currency = strtolower( $line['price_data']['currency'] );
+		}
+		$shipping = isset( $params['shipping_options'][0]['shipping_rate_data']['fixed_amount']['amount'] ) ? (int) $params['shipping_options'][0]['shipping_rate_data']['fixed_amount']['amount'] : 0;
+		$id       = 'cs_e2e_' . $number;
+		$state['sessions'][ $id ] = array(
+			'id'                  => $id,
+			'object'              => 'checkout.session',
+			'client_reference_id' => isset( $params['client_reference_id'] ) ? (string) $params['client_reference_id'] : null,
+			'amount_subtotal'     => $total,
+			'amount_total'        => $total + $shipping,
+			'currency'            => $currency,
+			'metadata'            => isset( $params['metadata'] ) && is_array( $params['metadata'] ) ? $params['metadata'] : array(),
+			'mode'                => 'payment',
+			'payment_status'      => 'unpaid',
+			'status'              => 'open',
+			'payment_intent'      => null,
+			'success_url'         => isset( $params['success_url'] ) ? str_replace( '{CHECKOUT_SESSION_ID}', $id, $params['success_url'] ) : '',
+			'total_details'       => array(
+				'amount_tax'      => 0,
+				'amount_shipping' => $shipping,
+				'amount_discount' => 0,
+			),
+			'url'                 => 'https://checkout.stripe.com/c/pay/' . $id,
+		);
+		$result = array( 200, $state['sessions'][ $id ] );
+	} elseif ( preg_match( '#^/v1/checkout/sessions/([^/]+)$#', $path, $m ) ) {
+		$result = isset( $state['sessions'][ $m[1] ] ) ? array( 200, $state['sessions'][ $m[1] ] ) : wpsc_e2e_stripe_not_found( 'checkout.session: ' . $m[1] );
+	} elseif ( preg_match( '#^/v1/payment_intents/([^/]+)$#', $path, $m ) ) {
+		$result = isset( $state['payment_intents'][ $m[1] ] ) ? array( 200, $state['payment_intents'][ $m[1] ] ) : wpsc_e2e_stripe_not_found( 'payment_intent: ' . $m[1] );
+	} elseif ( preg_match( '#^/v1/charges/([^/]+)$#', $path, $m ) ) {
+		$result = isset( $state['charges'][ $m[1] ] ) ? array( 200, $state['charges'][ $m[1] ] ) : wpsc_e2e_stripe_not_found( 'charge: ' . $m[1] );
+	}
+
+	update_option( 'wpsc_e2e_stripe', $state, false );
+	return $result;
+}
+
+/**
+ * Loads the Stripe PHP SDK (the same way the plugin does) and gives it the fake HTTP client.
+ * The class is declared here, after the SDK is loaded, because it implements the SDK's interface.
+ */
+function wpsc_e2e_stripe_install_sdk_client() {
+	if ( ! function_exists( 'wpsc_load_stripe_lib' ) ) {
+		return;
+	}
+	wpsc_load_stripe_lib();
+	if ( ! class_exists( 'WPSC_E2E_Fake_Stripe_Http_Client', false ) ) {
+		class WPSC_E2E_Fake_Stripe_Http_Client implements \Stripe\HttpClient\ClientInterface {
+			public function request( $method, $absUrl, $headers, $params, $hasFile ) {
+				list( $status, $body ) = wpsc_e2e_stripe_handle( $method, $absUrl, $params );
+				return array( wp_json_encode( $body ), $status, new \Stripe\Util\CaseInsensitiveArray( array( 'request-id' => 'req_e2e' ) ) );
+			}
+		}
+	}
+	\Stripe\ApiRequestor::setHttpClient( new WPSC_E2E_Fake_Stripe_Http_Client() );
+}
+//Installed only for the two requests that use Stripe: creating the Checkout Session (AJAX) and the return from Stripe Checkout.
+add_action( 'wp_ajax_nopriv_wpsc_stripe_create_checkout_session', 'wpsc_e2e_stripe_install_sdk_client', 1 );
+add_action( 'wp_ajax_wpsc_stripe_create_checkout_session', 'wpsc_e2e_stripe_install_sdk_client', 1 );
+add_action(
+	'wp',
+	function () {
+		if ( isset( $_REQUEST['simple_cart_stripe_ipn'] ) ) {
+			wpsc_e2e_stripe_install_sdk_client();
+		}
+	},
+	1
 );
