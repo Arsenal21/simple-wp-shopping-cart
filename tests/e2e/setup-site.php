@@ -60,6 +60,16 @@ $cart_page = wp_insert_post(
 	)
 );
 update_option( 'cart_checkout_page_url', get_permalink( $cart_page ) );
+//The "Shopping Cart" block (its output is scanned for shortcodes again as part of the post content).
+$block_page = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'publish',
+		'post_author'  => 1,
+		'post_title'   => 'E2E Cart Block',
+		'post_content' => '<!-- wp:wp-shopping-cart/shopping-cart /-->',
+	)
+);
 
 echo "\n" . wp_json_encode(
 	array(
@@ -67,6 +77,7 @@ echo "\n" . wp_json_encode(
 		'shop_url'   => get_permalink( $shop_page ),
 		'cart_page'  => $cart_page,
 		'cart_url'   => get_permalink( $cart_page ),
+		'block_url'  => get_permalink( $block_page ),
 		'return_url' => get_option( 'cart_return_from_paypal_url' ),
 	)
 ) . "\n";

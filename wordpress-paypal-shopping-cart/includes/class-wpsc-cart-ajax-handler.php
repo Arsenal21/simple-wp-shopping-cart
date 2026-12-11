@@ -120,6 +120,10 @@ class WPSC_Cart_Ajax_Handler {
 
 		//Sanitize post data
 		$post_wspsc_product = isset( $_POST['wspsc_product'] ) ? stripslashes( sanitize_text_field( $_POST['wspsc_product'] ) ) : '';
+		if ( wpsc_contains_special_char( $post_wspsc_product ) ) {
+			// The same rule as for the product name in the shortcode. The name is shown in the cart, where [ and ] could make a shortcode.
+			throw new \Exception( esc_html__( 'Error! Special characters like [, ], <, > are not supported in the product name.', 'wordpress-simple-paypal-shopping-cart' ) );
+		}
 		$post_item_number   = isset( $_POST['item_number'] ) ? sanitize_text_field( wp_unslash( $_POST['item_number'] ) ) : '';
 		$post_cart_link     = isset( $_POST['cartLink'] ) ? esc_url_raw( sanitize_text_field( urldecode( $_POST['cartLink'] ) ) ) : '';
 		$post_stamp_pdf     = isset( $_POST['stamp_pdf'] ) ? sanitize_text_field( wp_unslash( $_POST['stamp_pdf'] ) ) : '';

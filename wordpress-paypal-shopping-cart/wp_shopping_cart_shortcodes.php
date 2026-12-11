@@ -249,5 +249,6 @@ function wpsc_thank_you_sc_handler( $atts ) {
 
     ob_start();
 	WPSC_Thank_You::wpsc_ty_output_order_summary( $order_id );
-    return ob_get_clean();
+    // The item names come from the visitor: a shortcode in them must not run if the output is scanned for shortcodes again.
+    return wpsc_neutralize_shortcodes( ob_get_clean() );
 }

@@ -48,7 +48,8 @@ There is no browser: the runner adds the selected variation to the product name 
 - The shirt (Large) is added with the variation in its name and price (20 + 5); the cart ID cookie is 32 hex characters; the order is "In Progress".
 - An item number with an apostrophe is saved without a backslash (fixed in 5.3.4).
 - Adding it again makes the quantity 2; the ebook is a second item, digital, with the file URL of the saved product.
-- Rejected, and the cart doesn't change: a wrong nonce, a lower price, a product that wasn't saved, a lower shipping cost, a variation with another price.
+- Rejected, and the cart doesn't change: a wrong nonce, a lower price, a product that wasn't saved, a lower shipping cost, a variation with another price,
+  a shortcode in the product name (fixed after 5.3.6). The "Shopping Cart" block page shows the cart, and the marker shortcode never ran.
 - The PHP object injection payload from the Patchstack report (fixed in 5.3.4): no object of another class is created when the cart is loaded,
   and the item number and stamp_pdf values stay plain text.
 
@@ -166,6 +167,11 @@ Each one can also be run by hand from the repository folder.
 **Thank You page** (test-thank-you.php, fixed after 5.3.5, reported by peaceba)
 - An unpaid manual checkout order shows its summary, but not the download links (a note says they are sent once the payment is confirmed).
 - A paid order (manual checkout or PayPal) shows the download links; an unpaid PayPal order shows only the waiting message; no Downloads section without digital items.
+
+**Shortcodes in item names** (test-shortcode-injection.php, fixed after 5.3.6, Patchstack report: a visitor's product name ran a shortcode in the Shopping Cart block)
+- `wpsc_neutralize_shortcodes()` makes registered shortcodes inert (also core ones like `[audio]`); JavaScript arrays and unregistered tags don't change.
+- A cart saved with a shortcode in an item name: the Shopping Cart block in the post content (`the_content`), the cart shortcode scanned again
+  (page builders) and the Thank You page don't run it, and still show the name; normal names are unchanged.
 
 **Emails** (test-emails.php, `WPSC_Email_Handler`)
 - The payment instructions email (sent before the order is paid) has no download links; the seller notification keeps them (fixed after 5.3.5).

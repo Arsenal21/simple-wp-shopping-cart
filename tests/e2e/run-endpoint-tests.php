@@ -578,7 +578,10 @@ foreach ( array( 'normal', 'ajax' ) as $mode ) {
 		'a product that was not saved'   => array( array( 'product_tmp' => 'E2E Unknown Product', 'wspsc_product' => 'E2E Unknown Product' ), 'price field may have been tampered' ),
 		'a lower shipping cost'          => array( array( 'shipping' => '0' ), 'shipping price validation failed' ),
 		'a variation with another price' => array( array( 'variation1' => 'Large::0' ), 'Invalid product variation' ),
+		//The Patchstack report after 5.3.6: a shortcode in the product name ran in the "Shopping Cart" block.
+		'a shortcode in the product name' => array( array( 'wspsc_product' => '[wpsc_e2e_marker run=r825626 b=two]' ), 'Special characters like' ),
 	);
+	delete_site_option_value( 'wpsc_e2e_marker_ran' );
 	foreach ( $tampered as $label => $test ) {
 		$response = add_to_cart( 'E2E Shirt', array( 'variation1' => 'Large::5' ), $test[0], $mode );
 		check(
@@ -589,6 +592,13 @@ foreach ( array( 'normal', 'ajax' ) as $mode ) {
 		$cart = get_cart( $cart_id );
 		check( "[{$mode}] ... and the cart doesn't change", cart_summary( $cart ) === $cart_before, json_encode( cart_summary( $cart ) ) );
 	}
+	$block_page = http_request( 'GET', $ids['block_url'] );
+	check( "[{$mode}] The \"Shopping Cart\" block shows the cart", 200 === $block_page['status'] && false !== strpos( $block_page['body'], $ebook ), response_text( $block_page ) );
+	check(
+		"[{$mode}] No shortcode from a product name ran (fixed after 5.3.6)",
+		false === get_site_option_value( 'wpsc_e2e_marker_ran' ) && false === strpos( $block_page['body'], 'E2E_MARKER_OUTPUT' ),
+		'The marker shortcode ran.'
+	);
 
 	//The PHP object injection payload from the Patchstack report (fixed in 5.3.4): it stays plain text in the cart.
 	delete_site_option_value( 'wpsc_e2e_gadget_woken' );

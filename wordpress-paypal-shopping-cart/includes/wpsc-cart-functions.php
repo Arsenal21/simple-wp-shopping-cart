@@ -687,5 +687,6 @@ function wpsc_wrap_cart_output($cart_html) {
 	$output .= $cart_html;
 	$output .= '</div>';
 
-	return $output;
+	// The item names come from the visitor: a shortcode in them must not run when the output is scanned for shortcodes again (the cart block).
+	return wpsc_neutralize_shortcodes( $output );
 }

@@ -18,6 +18,31 @@ function wpsc_contains_special_char($str) {
     return false;
 }
 
+/**
+ * Makes the shortcodes in the plugin's output inert: the brackets of every registered shortcode become &#91; and &#93;
+ * (they still show as [ and ], and in a form field the browser sends them back as [ and ]).
+ * The cart output has text from visitors (the item names), and a block's output is scanned for shortcodes again
+ * as part of the post content, so text like "[some_shortcode]" in an item name would run that shortcode.
+ * Text that isn't a registered shortcode (for example a JavaScript array) is not changed.
+ *
+ * @param string $content HTML output.
+ *
+ * @return string
+ */
+function wpsc_neutralize_shortcodes( $content ) {
+	global $shortcode_tags;
+	if ( ! is_string( $content ) || false === strpos( $content, '[' ) || empty( $shortcode_tags ) ) {
+		return $content;
+	}
+	return preg_replace_callback(
+		'/' . get_shortcode_regex() . '/',
+		function ( $match ) {
+			return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $match[0] );
+		},
+		$content
+	);
+}
+
 function wpsc_is_txn_already_processed( $order_id, $ipn_data ){
     $txn_id = $ipn_data['txn_id'];
     $transaction_id = get_post_meta( $order_id, 'wpsc_txn_id', true );

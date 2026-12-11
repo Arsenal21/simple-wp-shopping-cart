@@ -241,6 +241,9 @@ None
 
 == Changelog ==
 
+= WIP - 5.3.7 =
+- The product name of an add to cart request can no longer contain the characters [, ], < or > (the same rule as for the product name in the shortcode). The shopping cart and the order summary also no longer run a shortcode that is in an item name (for example with the Shopping Cart block).
+
 = 5.3.6 =
 - The download links of digital products are no longer shown on the Thank You page, or in the payment instructions email, for a manual checkout order that isn't paid yet. They are sent when the order is marked as paid.
 - The admin order actions (mark as paid, resend the sale email) now also check that the user can manage the orders.

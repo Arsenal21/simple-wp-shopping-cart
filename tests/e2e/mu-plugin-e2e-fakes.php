@@ -15,6 +15,15 @@
 //verify_sign values PayPal "sent": the generated IPNs, and the anonymized real IPNs in tests/fixtures/paypal-ipn/.
 const WPSC_E2E_PAYPAL_VERIFIED_SIGNS = array( 'e2e-verified', 'TEST-VERIFY-SIGN-NOT-REAL' );
 
+//A shortcode that records when it runs: the product name of an add to cart request must never make it run (Patchstack report after 5.3.6).
+add_shortcode(
+	'wpsc_e2e_marker',
+	function () {
+		update_option( 'wpsc_e2e_marker_ran', '1', false );
+		return 'E2E_MARKER_OUTPUT';
+	}
+);
+
 //The IPN data that the plugin passes to add-ons after a payment (the 'wpsc_paypal_ipn_processed' hook), so the tests can check it.
 add_action(
 	'wpsc_paypal_ipn_processed',

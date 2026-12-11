@@ -107,6 +107,8 @@ class WPSC_SHOPPING_CART {
 			return '<p style="padding: 10px 16px; margin-bottom: 12px; background-color: #eee; border: 1px solid gray;">' . __( 'The shopping cart will be rendered here on the front-end.', 'wordpress-simple-paypal-shopping-cart' ) . '</p>';
 		}
 
-		return do_shortcode( '[' . $sc_str . ']' );
+		// The block output is part of the post content, which is scanned for shortcodes again after the blocks are rendered.
+		// Make sure no shortcode text from the cart (the item names come from the visitor) runs then.
+		return wpsc_neutralize_shortcodes( do_shortcode( '[' . $sc_str . ']' ) );
 	}
 }
