@@ -39,7 +39,7 @@ The site is set up with WP-CLI; [e2e/setup-site.php](e2e/setup-site.php) saves t
 manual checkout, the emails) and creates the coupon `E2E10` (10%), the shop page (a shirt for $20 + $2 shipping with the variations
 `Small` and `Large::5`, an ebook for $9.99 with a file URL) and the cart page.
 [e2e/mu-plugin-e2e-fakes.php](e2e/mu-plugin-e2e-fakes.php) answers the PayPal IPN verification (`VERIFIED` only for `verify_sign=e2e-verified`
-and the fixtures' `TEST-VERIFY-SIGN-NOT-REAL`), records the IPN data passed to add-ons,
+and the fixtures' `TEST-VERIFY-SIGN-NOT-REAL`), is a fake PayPal REST API for the PayPal checkout buttons (PPCP), records the IPN data passed to add-ons,
 keeps the emails instead of sending them, blocks other outgoing HTTP requests, and has a "gadget" class that records it if an object of it is ever created.
 [e2e/get-cart.php](e2e/get-cart.php) reads a saved cart with the plugin's code (`wp eval-file`).
 There is no browser: the runner adds the selected variation to the product name like the `ReadForm()` script does.
@@ -91,6 +91,16 @@ two items go to PayPal, the buyer adds a third item in another tab, then PayPal'
 - Rejected (fixed after 5.3.6, a security report): the paid session replayed by another visitor for a new cart (with either cart ID in the URL),
   a charge that already completed another order. A session that isn't paid doesn't mark the order paid. The cart's own paid session then works.
 
+**PayPal checkout (PPCP)** (with the fake PayPal REST API in mu-plugin-e2e-fakes.php: the access token, creating, capturing and getting an order).
+There is no browser: the runner reads the button ID, the cart ID and the nonces from the PayPal button script on the cart page, and sends what
+the button's createOrder and onApprove scripts send. The buyer opens the cart page in two tabs and clicks the PayPal button in both (two PayPal orders for one cart).
+- The PayPal button creates a PayPal order for the cart total and the currency.
+- The approved payment is captured: the order is paid with the PayPal capture ID, the total, the buyer and the gateway; the emails are sent; the cart ID cookie is removed.
+- Paying for the same cart in the other tab is refused before the capture, with a message for the buyer; the paid order doesn't change (fixed after 5.3.6).
+- A capture that PayPal holds as PENDING (for example for a review): the order is saved as pending with the PayPal capture ID and published
+  in the orders list; no emails; the cart ID cookie is removed; the Thank You page says that the payment confirmation is awaited, without the download link.
+  Paying again in the other tab is refused before the capture (fixed after 5.3.6: before, the order wasn't saved and the buyer could pay again).
+
 **Manual checkout**
 - Rejected without an order: a wrong nonce, an invalid email, manual checkout turned off.
 - The order is placed: pending, with the buyer, the discounted total, the coupon code (fixed after 5.3.4) and the gateway; the buyer gets the payment instructions and the seller the notification;
@@ -114,6 +124,9 @@ Each one can also be run by hand from the repository folder.
   also after an AJAX cart update, with several carts on a page, and when the render fails.
 - **paypal-standard-cart-update.js** (`node tests/paypal-standard-cart-update.js`): after an AJAX add to cart, the PayPal Standard checkout form
   gets the new items, quantities, shipping and tax (and loses removed items), without duplicate fields, and the new custom field (checkout snapshot ID).
+- **paypal-checkout-messages.js** (`node tests/paypal-checkout-messages.js`): the PayPal checkout (PPCP) button script shows the server's error messages
+  to the buyer (`err_msg` and `error_detail`; before, only `error_msg` was read, so they were silent), also when creating the order fails, and a pending
+  capture sends the buyer to the Thank You page of the cart (fixed after 5.3.6).
 
 ## PHPUnit ([phpunit/tests/](phpunit/tests/))
 
@@ -223,5 +236,5 @@ PHPUnit
 - The payment processing after checkout (PayPal, Stripe, manual checkout): the order, the emails, the email merge tags.
 
 Endpoint tests
-- Stripe Checkout: tax rates, automatic tax, a coupon, shipping by region. The PayPal PPCP checkout.
+- Stripe Checkout: tax rates, automatic tax, a coupon, shipping by region. The PayPal PPCP checkout: the webhooks, a declined card, shipping and tax.
 - Shipping and tax by region, store pickup and the terms and conditions on the cart page.

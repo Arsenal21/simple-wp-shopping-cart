@@ -12,6 +12,7 @@
  * 3. Pays with PayPal Standard: the cart page has the PayPal form. PayPal then sends the payment notification (IPN) to
  *    /?simple_cart_ipn=1; the plugin sends it back to PayPal to verify it (a fake PayPal answers, see mu-plugin-e2e-fakes.php),
  *    checks it, marks the order paid and sends the emails. Or uses the manual checkout (admin-ajax.php, JSON).
+ *    Or pays with the PayPal checkout buttons (PPCP): admin-ajax.php creates the PayPal order and captures it (a fake PayPal REST API answers).
  */
 $url      = rtrim( getenv( 'E2E_URL' ), '/' );
 $wp_path  = getenv( 'E2E_WP_PATH' );
@@ -572,6 +573,58 @@ function stripe_return( $cart_id, $session_id ) {
 	return http_request( 'GET', '/?simple_cart_stripe_ipn=1&ref_id=' . rawurlencode( $cart_id ) . '&csid=' . rawurlencode( $session_id ) );
 }
 
+/** The fake PayPal REST API's data (see mu-plugin-e2e-fakes.php). */
+function paypal_api_state() {
+	$state = get_site_option_value( 'wpsc_e2e_paypal_api' );
+	return is_array( $state ) ? $state : array(
+		'next'     => 1,
+		'orders'   => array(),
+		'requests' => array(),
+	);
+}
+
+/**
+ * The PayPal checkout button (PPCP) on the cart page: what its script sends (the button ID, the cart ID and the nonce),
+ * and the nonce it adds to the Thank You page URL.
+ */
+function ppcp_button() {
+	global $ids;
+	$page   = http_request( 'GET', $ids['cart_url'] );
+	$button = array();
+	foreach ( array(
+		'button_id'       => "/pp_bn_data\.on_page_button_id = '([^']+)'/",
+		'cart_id'         => "/pp_bn_data\.cart_id = '([^']*)'/",
+		'nonce'           => "/action=wpsc_pp_create_order&data=' \+ JSON\.stringify\(pp_bn_data\) \+ '&_wpnonce=([^']+)'/",
+		'thank_you_nonce' => "/searchParams\.set\('_wpnonce', +'([^']+)'\)/",
+	) as $name => $pattern ) {
+		if ( ! preg_match( $pattern, $page['body'], $match ) ) {
+			check( "The cart page has the PayPal checkout button script ({$name})", false, response_text( $page ) );
+			return null;
+		}
+		$button[ $name ] = $match[1];
+	}
+	return $button;
+}
+
+/** What the createOrder script of the PayPal button sends (the buyer clicks the button). @return string The PayPal order ID. */
+function ppcp_create_order( $button ) {
+	$data     = json_encode( array( 'cart_id' => $button['cart_id'], 'on_page_button_id' => $button['button_id'] ) );
+	$response = http_request( 'POST', '/wp-admin/admin-ajax.php', array( 'action' => 'wpsc_pp_create_order', 'data' => $data, '_wpnonce' => $button['nonce'] ) );
+	return is_array( $response['json'] ) && isset( $response['json']['order_id'] ) ? $response['json']['order_id'] : '';
+}
+
+/** What the onApprove script of the PayPal button sends, after the buyer approved the PayPal order on PayPal. */
+function ppcp_capture_order( $button, $paypal_order_id ) {
+	$data = json_encode( array( 'order_id' => $paypal_order_id, 'cart_id' => $button['cart_id'], 'on_page_button_id' => $button['button_id'] ) );
+	return http_request( 'POST', '/wp-admin/admin-ajax.php', array( 'action' => 'wpsc_pp_capture_order', 'data' => $data, '_wpnonce' => $button['nonce'] ) );
+}
+
+/** The status of a PayPal order in the fake PayPal REST API (CREATED until it is captured). */
+function paypal_order_status( $paypal_order_id ) {
+	$orders = paypal_api_state()['orders'];
+	return isset( $orders[ $paypal_order_id ] ) ? $orders[ $paypal_order_id ]['status'] : '';
+}
+
 /** Opens the cart page and submits one of its forms (with $field, and $value when given), with these field changes. */
 function submit_cart_form( $field, $value, $changes ) {
 	global $ids;
@@ -1015,6 +1068,90 @@ $response = stripe_return( $cart_b, $session_b );
 check( 'The cart\'s own paid session then completes its order', 'Paid' === get_cart( $cart_b )['order_status'] && null !== find_email( 'second-buyer@example.com', 'Thank you for the purchase' ), response_text( $response ) );
 check( 'The first order still has its own payment', $charge_a === post_meta( $order_a, 'wpsc_txn_id' ) && 'Paid' === get_cart( $cart_a )['order_status'] );
 set_site_option_value( 'wpspc_enable_stripe_checkout', '' );
+
+/*
+ * PayPal checkout (the PPCP buttons, with the fake PayPal REST API). The buyer clicks the PayPal button on the cart page (an AJAX
+ * request creates the PayPal order for the cart), approves the payment on PayPal, and the onApprove script asks the plugin to capture it
+ * (an AJAX request). Here the buyer opens the cart page in two tabs and clicks the PayPal button in both, so there are two PayPal orders
+ * for one cart: only one of them may be captured.
+ */
+section( 'PayPal checkout (PPCP)' );
+$ppcp_settings = array(
+	'ppcp_checkout_enable'      => '1',
+	'paypal-sandbox-client-id'  => 'e2e-client-id',
+	'paypal-sandbox-secret-key' => 'e2e-secret',
+);
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+new_session();
+add_to_cart( 'E2E Ebook' );
+$cart_id = cookie_value( 'simple_cart_id' );
+$button  = ppcp_button();
+check( 'The cart page has the PayPal checkout button for the cart', null !== $button && $cart_id === $button['cart_id'] );
+if ( null !== $button ) {
+	$paypal_order_1 = ppcp_create_order( $button );
+	$paypal_order_2 = ppcp_create_order( $button );
+	$amount         = isset( paypal_api_state()['orders'][ $paypal_order_1 ] ) ? paypal_api_state()['orders'][ $paypal_order_1 ]['purchase_units'][0]['amount'] : array();
+	check( 'The PayPal button creates a PayPal order for the cart total (9.99 USD)', '' !== $paypal_order_1 && '' !== $paypal_order_2 && isset( $amount['value'] ) && '9.99' === $amount['value'] && 'USD' === $amount['currency_code'], json_encode( $amount ) );
+
+	reset_fakes();
+	$response   = ppcp_capture_order( $button, $paypal_order_1 );
+	$capture_id = is_array( $response['json'] ) && isset( $response['json']['capture_id'] ) ? $response['json']['capture_id'] : '';
+	check( 'The approved payment is captured', is_array( $response['json'] ) && true === $response['json']['success'] && '' !== $capture_id && empty( $response['json']['pending'] ), response_text( $response ) );
+	$cart  = get_cart( $cart_id );
+	$order = $cart['cart_cpt_id'];
+	check( 'The order is paid', 'Paid' === $cart['order_status'] && 'publish' === $cart['post_status'], $cart['order_status'] . ' / ' . $cart['post_status'] );
+	check( 'The order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_email_address' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
+	check( 'The buyer and the seller get their emails', null !== find_email( 'ppcp-buyer@example.com', 'Thank you for the purchase' ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ), json_encode( emails() ) );
+	check( 'The cart ID cookie is removed after the payment', null === cookie_value( 'simple_cart_id' ) );
+
+	$emails_after_payment = count( emails() );
+	$response             = ppcp_capture_order( $button, $paypal_order_2 );
+	check(
+		'Paying for the same cart in the other tab is refused before the capture, with a message for the buyer',
+		is_array( $response['json'] ) && false === $response['json']['success'] && false !== strpos( (string) $response['json']['err_msg'], 'already placed' ) && 'CREATED' === paypal_order_status( $paypal_order_2 ),
+		response_text( $response ) . ' PayPal order status: ' . paypal_order_status( $paypal_order_2 )
+	);
+	check( '... and the paid order doesn\'t change, and no emails are sent', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Paid' === get_cart( $cart_id )['order_status'] && $emails_after_payment === count( emails() ) );
+}
+
+//A capture that PayPal holds as PENDING (for example for a review): PayPal took the payment and completes or denies it later.
+new_session();
+add_to_cart( 'E2E Ebook' );
+$cart_id = cookie_value( 'simple_cart_id' );
+$button  = ppcp_button();
+if ( null !== $button ) {
+	$paypal_order_1 = ppcp_create_order( $button );
+	$paypal_order_2 = ppcp_create_order( $button );
+	set_site_option_value( 'wpsc_e2e_paypal_capture_status', 'PENDING' );
+	reset_fakes();
+	$response   = ppcp_capture_order( $button, $paypal_order_1 );
+	$capture_id = is_array( $response['json'] ) && isset( $response['json']['capture_id'] ) ? $response['json']['capture_id'] : '';
+	check( 'A PENDING capture is answered as pending, with the capture ID (the script sends the buyer to the Thank You page)', is_array( $response['json'] ) && true === $response['json']['success'] && true === $response['json']['pending'] && '' !== $capture_id, response_text( $response ) );
+	$cart  = get_cart( $cart_id );
+	$order = $cart['cart_cpt_id'];
+	check( 'The order is saved as pending and published in the orders list', 'Pending' === $cart['order_status'] && 'publish' === $cart['post_status'], $cart['order_status'] . ' / ' . $cart['post_status'] );
+	check( 'The pending order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
+	check( 'No emails are sent for the pending order (the buyer email has the download link)', 0 === count( emails() ), json_encode( emails() ) );
+	check( 'The cart ID cookie is removed', null === cookie_value( 'simple_cart_id' ) );
+	$thank_you = http_request( 'GET', $ids['return_url'] . ( false === strpos( $ids['return_url'], '?' ) ? '?' : '&' ) . 'cart_id=' . rawurlencode( $cart_id ) . '&_wpnonce=' . rawurlencode( $button['thank_you_nonce'] ) );
+	check(
+		'The Thank You page says that the payment confirmation is awaited, without the download link',
+		200 === $thank_you['status'] && false !== strpos( $thank_you['body'], 'awaiting payment confirmation' ) && false === strpos( $thank_you['body'], 'e2e-ebook.pdf' ),
+		response_text( $thank_you )
+	);
+
+	delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+	$response = ppcp_capture_order( $button, $paypal_order_2 );
+	check(
+		'Paying again in the other tab is refused before the capture (no second payment)',
+		is_array( $response['json'] ) && false === $response['json']['success'] && false !== strpos( (string) $response['json']['err_msg'], 'already placed' ) && 'CREATED' === paypal_order_status( $paypal_order_2 ),
+		response_text( $response ) . ' PayPal order status: ' . paypal_order_status( $paypal_order_2 )
+	);
+	check( '... and the pending order doesn\'t change', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Pending' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ) );
+}
+delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+$ppcp_settings['ppcp_checkout_enable'] = '';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
 
 /*
  * Manual checkout.
