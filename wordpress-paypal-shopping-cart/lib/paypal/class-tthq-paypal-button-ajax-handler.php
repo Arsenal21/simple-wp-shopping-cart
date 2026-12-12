@@ -209,6 +209,22 @@ class PayPal_Button_Ajax_Hander {
 			exit;
 		}
 
+		//Get the Cart CPT ID from the cart ID.
+		$cart_cpt_id = wpsc_get_cart_cpt_id_by_cart_id($cart_id);
+
+		//Don't capture a second payment for a cart whose order was already placed (paid, or a capture that PayPal holds as PENDING).
+		//For example, the buyer pays again from a page that was opened before the first payment.
+		if ( \WPSC_Cart::is_placed_order( $cart_cpt_id, true ) ) {
+			PayPal_Utility_Functions::log( 'pp_capture_order - the order of this cart was already placed. Not capturing PayPal Order ID: ' . $order_id . ', Cart ID: ' . $cart_id, false );
+			wp_send_json(
+				array(
+					'success' => false,
+					'err_msg'  => __( 'This order was already placed, so no payment was taken. Please reload the page.', 'wordpress-simple-paypal-shopping-cart' ),
+				)
+			);
+			exit;
+		}
+
 		//Set the additional args for the API call.
 		$additional_args = array();
 		$additional_args['return_response_body'] = true;
@@ -237,8 +253,6 @@ class PayPal_Button_Ajax_Hander {
 		// PayPal_Utility_Functions::log_array($txn_data, true);//Debugging purpose.
 		//--
 
-		//Get the Cart CPT ID from the cart ID.
-		$cart_cpt_id = wpsc_get_cart_cpt_id_by_cart_id($cart_id);
 		//Add the Cart CPT ID to the data array. We will need this in the IPN processing functions.
 		$data['cart_cpt_id'] = $cart_cpt_id;
 
@@ -252,9 +266,12 @@ class PayPal_Button_Ajax_Hander {
 		PayPal_Utility_Functions::log( 'PayPal Capture ID (Transaction ID): ' . $paypal_capture_id, true );
 		PayPal_Utility_Functions::log_array( $ipn_data, true );//Debugging purpose.
 		
+		//The capture can be PENDING: PayPal took the payment but holds it (for example for a review). It is completed or denied later.
+		$is_pending_capture = 'PENDING' === PayPal_Utility_IPN_Related::get_capture_status( $txn_data );
+
 		/* Since this capture is done from server side, the validation is not required but we are doing it anyway. */
 		//Validate the buy now txn data before using it.
-		$validation_response = PayPal_Utility_IPN_Related::validate_buy_now_checkout_txn_data( $data, $txn_data );
+		$validation_response = PayPal_Utility_IPN_Related::validate_buy_now_checkout_txn_data( $data, $txn_data, $is_pending_capture );
 		if( $validation_response !== true ){
 			//Debug logging will reveal more details.
 			wp_send_json(
@@ -266,6 +283,16 @@ class PayPal_Button_Ajax_Hander {
 			exit;
 		}
 		
+		if ( $is_pending_capture ) {
+			//Save the order as pending. The buyer is sent to the Thank You page, which shows that the payment confirmation is awaited.
+			PayPal_Utility_Functions::log( 'The capture is PENDING. Saving the order as pending. PayPal Capture ID: ' . $paypal_capture_id, true );
+			$ipn_data['status'] = 'Pending';
+			$ipn_data['payment_status'] = 'Pending';
+			PayPal_Utility_IPN_Related::save_pending_capture_order( $ipn_data );
+			wp_send_json( array( 'success' => true, 'pending' => true, 'order_id' => $order_id, 'capture_id' => $paypal_capture_id ) );
+			exit;
+		}
+
 		//Process the IPN data array
 		PayPal_Utility_Functions::log( 'Validation passed. Going to create/update record and save transaction data.', true );
 		

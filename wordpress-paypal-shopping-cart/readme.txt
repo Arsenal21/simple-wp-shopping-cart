@@ -242,6 +242,9 @@ None
 == Changelog ==
 
 = WIP - 5.3.7 =
+- PayPal checkout: when PayPal holds a captured payment as pending (for example for a review), the order is now saved as Pending with the PayPal capture ID, and the buyer is sent to the Thank You page, which says that the payment confirmation is awaited. Before, the order wasn't saved, nothing was shown, and the PayPal buttons came back, so the buyer could pay again.
+- PayPal checkout: a payment from a page opened before the order was placed (paid, or pending at PayPal) is no longer captured; the buyer is asked to reload the page.
+- PayPal checkout: the error messages from the server are now shown to the buyer. Before, most of them were only logged in the browser console.
 - Stripe Checkout: the payment return now checks that the Stripe checkout session was created for the visitor's cart, and that its payment hasn't already completed another order. Before, a paid checkout session could be reused to mark other orders as paid.
 - The product name of an add to cart request can no longer contain the characters [, ], < or > (the same rule as for the product name in the shortcode). The shopping cart and the order summary also no longer run a shortcode that is in an item name (for example with the Shopping Cart block).
 

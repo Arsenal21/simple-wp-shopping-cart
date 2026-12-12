@@ -16,7 +16,7 @@ namespace TTHQ\WPSC\Lib\PayPal {
 }
 namespace {
     define( 'ABSPATH', __DIR__ . '/' );
-    function get_option( $name ) { return ''; }
+    function get_option( $name ) { return 'cart_return_from_paypal_url' === $name ? 'https://shop.example/thank-you/' : ''; }
     function __( $text, $domain ) { return $text; }
     function esc_attr( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES, 'UTF-8' ); }
     function esc_js( $value ) { return addslashes( (string) $value ); }

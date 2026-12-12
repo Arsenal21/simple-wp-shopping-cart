@@ -302,13 +302,14 @@ function wpsc_render_paypal_ppcp_checkout_form( $args ){
                         //console.log('Order data: ' + JSON.stringify(order_data));
                         return response_data.order_id;
                     } else {
-                        const error_message = JSON.stringify(response_data);
+                        //Our server's error message, or the whole response.
+                        const error_message = response_data.err_msg || JSON.stringify(response_data);
                         console.error('Error occurred during create-order call to PayPal. ' + error_message);
                         throw new Error(error_message);
                     }
                 } catch (error) {
                     console.error(error);
-                    alert('Could not initiate PayPal Checkout...\n\n' + JSON.stringify(error));
+                    alert('Could not initiate PayPal Checkout...\n\n' + (error instanceof Error ? error.message : JSON.stringify(error)));
                 }
             }
 
@@ -353,7 +354,7 @@ function wpsc_render_paypal_ppcp_checkout_form( $args ){
                     const response_data = await response.json();
                     const txn_data = response_data.txn_data;
                     const error_detail = txn_data?.details?.[0];
-                    const error_msg = response_data.error_msg;//Our custom error message.
+                    const error_msg = response_data.err_msg || response_data.error_detail || response_data.error_msg;//Our server's error message.
                     // Three cases to handle:
                     // (1) Recoverable INSTRUMENT_DECLINED -> call actions.restart()
                     // (2) Other non-recoverable errors -> Show a failure message
@@ -401,7 +402,7 @@ function wpsc_render_paypal_ppcp_checkout_form( $args ){
                         // Recoverable INSTRUMENT_DECLINED -> call actions.restart()
                         console.log('Recoverable INSTRUMENT_DECLINED error. Calling actions.restart()');
                         return actions.restart();
-                    } else if ( error_msg && error_msg.trim() !== '' ) {
+                    } else if ( error_msg && String(error_msg).trim() !== '' ) {
                         //Our custom error message from the server.
                         console.error('Error occurred during PayPal checkout process.');
                         console.error( error_msg );

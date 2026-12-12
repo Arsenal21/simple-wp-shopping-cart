@@ -135,10 +135,11 @@ class WPSC_Post_Payment_Related
 	/**
 	 * Update and save final transaction record to the database.
 	 *
-	 * @param array $ipn_data Processed ipn data.
+	 * @param array  $ipn_data     Processed ipn data.
+	 * @param string $order_status The order status to save: "Paid", or "Pending" when the payment isn't complete yet (a PayPal capture that is PENDING).
 	 * @return bool
 	 */
-	public static function save_txn_record(&$ipn_data)
+	public static function save_txn_record(&$ipn_data, $order_status = 'Paid')
 	{
 		wpsc_log_payment_debug('Executing WPSC_Post_Payment_Related::save_txn_record()', true);
 
@@ -173,7 +174,7 @@ class WPSC_Post_Payment_Related
 		update_post_meta($post_id, 'wpsc_tax_region', $ipn_data['tax_region']);
 		update_post_meta($post_id, 'wpspsc_items_ordered', $ipn_data['product_details']); // TODO: Need to remove this later
 		update_post_meta($post_id, 'wpsc_items_ordered', $ipn_data['product_details']);
-		update_post_meta($post_id, 'wpsc_order_status', "Paid");
+		update_post_meta($post_id, 'wpsc_order_status', $order_status);
 
 		$gateway = isset( $ipn_data['gateway'] ) ? $ipn_data['gateway'] : '';
 		update_post_meta( $post_id, 'wpsc_payment_gateway', $gateway );

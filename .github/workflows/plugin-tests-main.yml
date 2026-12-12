@@ -104,6 +104,9 @@ jobs:
       - name: PayPal Standard cart update after AJAX add to cart
         run: node tests/paypal-standard-cart-update.js
 
+      - name: PayPal checkout (PPCP) button messages
+        run: node tests/paypal-checkout-messages.js
+
   phpunit:
     if: ${{ inputs.run_phpunit }}
     name: PHPUnit (PHP ${{ matrix.php }}, WordPress latest)
