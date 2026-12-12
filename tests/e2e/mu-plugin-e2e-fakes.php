@@ -6,6 +6,9 @@
  *   with wp_safe_remote_post(). This answers "VERIFIED" when the notification has one of WPSC_E2E_PAYPAL_VERIFIED_SIGNS as verify_sign,
  *   and "INVALID" otherwise (like PayPal does for a notification it didn't send). The requests are kept in the 'wpsc_e2e_paypal_requests' option.
  * - Keeps the IPN data that the plugin passes to add-ons after a payment in the 'wpsc_e2e_processed_ipn' option.
+ * - A fake PayPal REST API for the PayPal checkout (PPCP) buttons: the access token, creating, capturing and getting an order.
+ *   Kept in the 'wpsc_e2e_paypal_api' option. The capture status is COMPLETED, or what the runner sets in 'wpsc_e2e_paypal_capture_status'
+ *   (PENDING: PayPal took the payment but holds it, for example for a review).
  * - A fake Stripe API for the Stripe PHP SDK (Checkout Sessions, PaymentIntents, charges), kept in the 'wpsc_e2e_stripe' option.
  *   The runner "pays" a Checkout Session by changing that option (there is no browser and no Stripe Checkout page).
  * - A shortcode, [wpsc_e2e_marker], that sets the 'wpsc_e2e_marker_ran' option when it runs.
@@ -44,6 +47,20 @@ class WPSC_E2E_Gadget {
 add_filter(
 	'pre_http_request',
 	function ( $preempt, $args, $url ) {
+		if ( 0 === strpos( $url, 'https://api-m.sandbox.paypal.com/' ) ) {
+			list( $status, $body ) = wpsc_e2e_paypal_api_handle( isset( $args['method'] ) ? $args['method'] : 'GET', $url, isset( $args['body'] ) ? $args['body'] : '' );
+			return array(
+				'headers'  => array(),
+				'body'     => wp_json_encode( $body ),
+				'response' => array(
+					'code'    => $status,
+					'message' => '',
+				),
+				'cookies'  => array(),
+				'filename' => null,
+			);
+		}
+
 		if ( false === strpos( $url, 'paypal.com/cgi-bin/webscr' ) ) {
 			return new WP_Error( 'wpsc_e2e_blocked', 'Outgoing HTTP requests are blocked on the endpoint test site: ' . $url );
 		}
@@ -89,6 +106,83 @@ add_filter(
 	10,
 	2
 );
+
+/*
+ * The fake PayPal REST API (sandbox).
+ */
+function wpsc_e2e_paypal_api_state() {
+	$state = get_option( 'wpsc_e2e_paypal_api' );
+	if ( ! is_array( $state ) ) {
+		$state = array(
+			'next'     => 1,
+			'orders'   => array(),
+			'requests' => array(),
+		);
+	}
+	return $state;
+}
+
+/**
+ * Answers a PayPal REST API request of the plugin.
+ *
+ * @return array HTTP status code, response body (array).
+ */
+function wpsc_e2e_paypal_api_handle( $method, $url, $body ) {
+	$state  = wpsc_e2e_paypal_api_state();
+	$path   = (string) wp_parse_url( $url, PHP_URL_PATH );
+	$method = strtoupper( $method );
+	$params = is_string( $body ) ? json_decode( $body, true ) : $body;
+	$state['requests'][] = $method . ' ' . $path;
+	$result = array( 404, array( 'name' => 'RESOURCE_NOT_FOUND', 'message' => 'No such endpoint: ' . $path ) );
+
+	if ( '/v1/oauth2/token' === $path ) {
+		$result = array( 200, array( 'access_token' => 'e2e-access-token', 'token_type' => 'Bearer', 'expires_in' => 32400 ) );
+	} elseif ( 'POST' === $method && '/v2/checkout/orders' === $path ) {
+		//An order for the amount the plugin asks for.
+		$id = 'E2EORDER' . $state['next']++;
+		$state['orders'][ $id ] = array(
+			'id'             => $id,
+			'status'         => 'CREATED',
+			'purchase_units' => array(
+				array( 'amount' => isset( $params['purchase_units'][0]['amount'] ) ? $params['purchase_units'][0]['amount'] : array() ),
+			),
+		);
+		$result = array( 201, $state['orders'][ $id ] );
+	} elseif ( 'POST' === $method && preg_match( '#^/v2/checkout/orders/([^/]+)/capture$#', $path, $m ) ) {
+		if ( ! isset( $state['orders'][ $m[1] ] ) ) {
+			$result = array( 404, array( 'name' => 'RESOURCE_NOT_FOUND', 'message' => 'No such order: ' . $m[1] ) );
+		} elseif ( 'CREATED' !== $state['orders'][ $m[1] ]['status'] ) {
+			$result = array( 422, array( 'name' => 'UNPROCESSABLE_ENTITY', 'details' => array( array( 'issue' => 'ORDER_ALREADY_CAPTURED' ) ) ) );
+		} else {
+			//The buyer approved the order on PayPal and the plugin captures it. The order is COMPLETED even when its capture is PENDING.
+			$order          = $state['orders'][ $m[1] ];
+			$capture_status = get_option( 'wpsc_e2e_paypal_capture_status' ) ? get_option( 'wpsc_e2e_paypal_capture_status' ) : 'COMPLETED';
+			$capture        = array(
+				'id'     => 'E2ECAPTURE' . $state['next']++,
+				'status' => $capture_status,
+				'amount' => $order['purchase_units'][0]['amount'],
+			);
+			if ( 'PENDING' === $capture_status ) {
+				$capture['status_details'] = array( 'reason' => 'PENDING_REVIEW' );
+			}
+			unset( $capture['amount']['breakdown'] );
+			$order['status'] = 'COMPLETED';
+			$order['payer']  = array(
+				'name'          => array( 'given_name' => 'E2E', 'surname' => 'PayPal' ),
+				'email_address' => 'ppcp-buyer@example.com',
+				'payer_id'      => 'E2EPAYER',
+			);
+			$order['purchase_units'][0]['payments'] = array( 'captures' => array( $capture ) );
+			$state['orders'][ $m[1] ]               = $order;
+			$result                                 = array( 201, $order );
+		}
+	} elseif ( 'GET' === $method && preg_match( '#^/v2/checkout/orders/([^/]+)$#', $path, $m ) ) {
+		$result = isset( $state['orders'][ $m[1] ] ) ? array( 200, $state['orders'][ $m[1] ] ) : array( 404, array( 'name' => 'RESOURCE_NOT_FOUND', 'message' => 'No such order: ' . $m[1] ) );
+	}
+
+	update_option( 'wpsc_e2e_paypal_api', $state, false );
+	return $result;
+}
 
 /*
  * The fake Stripe API.

@@ -101,9 +101,20 @@ class PayPal_Utility_IPN_Related {
 
 
 	/**
-	 * Validate that the transaction/order exists in PayPal and the price matches the price in the DB.
+	 * The status of the payment capture in a PayPal order or capture response (COMPLETED, PENDING, DECLINED...), in upper case.
+	 * The order itself can be COMPLETED while its capture is PENDING (PayPal holds the payment, for example for a review).
 	 */
-	public static function validate_buy_now_checkout_txn_data( $data, $txn_data ) {
+	public static function get_capture_status( $txn_data ) {
+		$status = isset( $txn_data['purchase_units'][0]['payments']['captures'][0]['status'] ) ? $txn_data['purchase_units'][0]['payments']['captures'][0]['status'] : '';
+		return strtoupper( (string) $status );
+	}
+
+	/**
+	 * Validate that the transaction/order exists in PayPal and the price matches the price in the DB.
+	 *
+	 * @param bool $accept_pending True to also accept a capture that is PENDING (PayPal took the payment but holds it).
+	 */
+	public static function validate_buy_now_checkout_txn_data( $data, $txn_data, $accept_pending = false ) {
 		//Get the transaction/order details from PayPal API endpoint - /v2/checkout/orders/{$order_id}
 		$pp_orderID = isset($data['order_id']) ? $data['order_id'] : '';
 		$cart_id = isset($data['cart_id']) ? $data['cart_id'] : '';
@@ -138,7 +149,8 @@ class PayPal_Utility_IPN_Related {
 					$status = $capture['status'];
 				}
 			}
-			if ( strtolower($status) != strtolower('COMPLETED') ) {
+			$accepted_statuses = $accept_pending ? array( 'COMPLETED', 'PENDING' ) : array( 'COMPLETED' );
+			if ( ! in_array( strtoupper( $status ), $accepted_statuses, true ) ) {
 				//The order is not completed yet.
 				$validation_error_msg = 'Validation Error! The transaction status is not completed yet. Cart ID: ' . $cart_id . ', PayPal Capture ID: ' . $capture_id . ', Capture Status: ' . $status;
 				PayPal_Utility_Functions::log( $validation_error_msg, false );
@@ -197,6 +209,21 @@ class PayPal_Utility_IPN_Related {
 		\WPSC_Post_Payment_Related::affiliate_plugin_integration( $ipn_data );
 
 		\WPSC_Post_Payment_Related::do_cleanup_after_txn( $ipn_data);
+
+		return true;
+	}
+
+	/**
+	 * Saves the order of a capture that is PENDING: PayPal took the payment but holds it (for example for a review, or a
+	 * currency the merchant account doesn't accept automatically). The order is saved as "Pending" with the PayPal capture ID,
+	 * so it isn't lost and its cart can't be paid again. No emails are sent and the payment hooks don't run: the order isn't paid yet.
+	 */
+	public static function save_pending_capture_order( $ipn_data ){
+		\WPSC_Post_Payment_Related::add_additional_data_to_ipn_data( $ipn_data );
+
+		\WPSC_Post_Payment_Related::save_txn_record( $ipn_data, 'Pending' );
+
+		\WPSC_Post_Payment_Related::do_cleanup_after_txn( $ipn_data );
 
 		return true;
 	}
