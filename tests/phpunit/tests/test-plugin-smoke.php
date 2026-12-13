@@ -25,6 +25,17 @@ class Test_Plugin_Smoke extends WP_UnitTestCase {
 		$this->assertSame( $header['version'], WP_CART_VERSION, 'The WP_CART_VERSION constant and the "Version:" plugin header are different.' );
 	}
 
+	/**
+	 * WordPress.org offers the version of the readme's "Stable tag" to the users.
+	 */
+	public function test_readme_stable_tag_matches_the_plugin_header() {
+		$plugin_file = dirname( __DIR__, 3 ) . '/' . self::PLUGIN_FILE;
+		$header      = get_file_data( $plugin_file, array( 'version' => 'Version' ) );
+		$readme      = get_file_data( dirname( $plugin_file ) . '/readme.txt', array( 'stable_tag' => 'Stable tag' ) );
+		$this->assertNotSame( '', $readme['stable_tag'], 'The "Stable tag:" line is missing in readme.txt.' );
+		$this->assertSame( $header['version'], $readme['stable_tag'], 'The "Stable tag:" in readme.txt and the "Version:" plugin header are different.' );
+	}
+
 	public function test_activation_saves_the_default_settings() {
 		$this->assertSame( 'Your Shopping Cart', get_option( 'wp_cart_title' ) );
 		$this->assertSame( 'Your cart is empty', get_option( 'wp_cart_empty_text' ) );
