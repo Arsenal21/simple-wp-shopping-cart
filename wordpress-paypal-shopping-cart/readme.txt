@@ -5,7 +5,7 @@ Tags: cart, shopping cart, ecommerce, sell online, shop, stripe, e-commerce, wor
 Requires at least: 6.0
 Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: 5.3.6
+Stable tag: 5.3.7
 License: GPLv2 or later
 
 Lightweight, user-friendly plugin to sell products/services on WordPress. Easily add a shopping cart and start accepting orders in minutes.
@@ -241,7 +241,7 @@ None
 
 == Changelog ==
 
-= WIP - 5.3.7 =
+= 5.3.7 =
 - PayPal checkout: when PayPal holds a captured payment as pending (for example for a review), the order is now saved as Pending with the PayPal capture ID, and the buyer is sent to the Thank You page, which says that the payment confirmation is awaited. Before, the order wasn't saved, nothing was shown, and the PayPal buttons came back, so the buyer could pay again.
 - PayPal checkout: a payment from a page opened before the order was placed (paid, or pending at PayPal) is no longer captured; the buyer is asked to reload the page.
 - PayPal checkout: the error messages from the server are now shown to the buyer. Before, most of them were only logged in the browser console.
