@@ -256,6 +256,49 @@ class WPSC_Post_Payment_Related
 	}
 
 	/**
+	 * Lets the seller know that an order was saved as pending because PayPal holds its payment (a PayPal checkout capture that is PENDING).
+	 * Sent to the seller notification address, when the seller notification email is enabled. The buyer gets the purchase email
+	 * when the payment completes.
+	 *
+	 * @param array $ipn_data Processed ipn data.
+	 * @return void
+	 */
+	public static function send_pending_payment_seller_email(&$ipn_data)
+	{
+		$notify_email = get_option('wpspc_notify_email_address');
+		if (empty($notify_email) || !get_option('wpspc_send_seller_email')) {
+			return;
+		}
+
+		/* translators: %s: Order ID. */
+		$subject = sprintf(__('Pending PayPal payment for order #%s', 'wordpress-simple-paypal-shopping-cart'), $ipn_data['post_id']);
+
+		$body = sprintf(
+			/* translators: 1: Order ID, 2: PayPal transaction ID, 3: Amount, 4: Currency code, 5: Buyer email address. */
+			__("PayPal is holding the payment for order #%1\$s (PayPal transaction ID: %2\$s, amount: %3\$s %4\$s, buyer: %5\$s), for example while PayPal reviews it. The order is saved as Pending, and the buyer hasn't received the purchase email.", 'wordpress-simple-paypal-shopping-cart'),
+			$ipn_data['post_id'],
+			$ipn_data['txn_id'],
+			$ipn_data['mc_gross'],
+			$ipn_data['mc_currency'],
+			$ipn_data['payer_email']
+		);
+		$body .= "\n\n" . __('When PayPal completes the payment, the order is marked as Paid and the buyer gets the purchase email. If PayPal denies it, the order is marked as Denied. You can also see the transaction in your PayPal account.', 'wordpress-simple-paypal-shopping-cart');
+
+		$headers = array();
+		$from_email = get_option('wpspc_buyer_from_email');
+		if (!empty($from_email)) {
+			$headers[] = 'From: ' . $from_email . "\r\n";
+		}
+		if (get_option('wpsc_email_content_type') == 'html') {
+			$headers[] = 'Content-Type: text/html; charset="' . get_bloginfo('charset') . '"';
+			$body = nl2br(esc_html($body));
+		}
+
+		wp_mail($notify_email, $subject, $body, $headers);
+		wpsc_log_payment_debug('Pending payment notification email sent to the seller: ' . $notify_email, true);
+	}
+
+	/**
 	 * Affiliate plugin related function
 	 *
 	 * @param array $ipn_data Processed ipn data.

@@ -266,6 +266,7 @@ function find_email( $to, $subject ) {
 function reset_fakes() {
 	delete_site_option_value( 'wpsc_e2e_emails' );
 	delete_site_option_value( 'wpsc_e2e_paypal_requests' );
+	delete_site_option_value( 'wpsc_e2e_ppcp_processed_ipn' );
 }
 
 /**
@@ -579,6 +580,7 @@ function paypal_api_state() {
 	return is_array( $state ) ? $state : array(
 		'next'     => 1,
 		'orders'   => array(),
+		'webhooks' => array(),
 		'requests' => array(),
 	);
 }
@@ -623,6 +625,78 @@ function ppcp_capture_order( $button, $paypal_order_id ) {
 function paypal_order_status( $paypal_order_id ) {
 	$orders = paypal_api_state()['orders'];
 	return isset( $orders[ $paypal_order_id ] ) ? $orders[ $paypal_order_id ]['status'] : '';
+}
+
+/**
+ * The admin opens the plugin's settings page in the dashboard (the admin_init hook runs, as on a real site). The first call logs in
+ * (the workflow installs the site with the user admin / admin) in a browser session of its own; the current session is kept.
+ */
+function open_admin_settings_page() {
+	global $cookie_jar;
+	static $admin_session = null;
+	$session = $cookie_jar;
+	if ( null === $admin_session ) {
+		$admin_session = new_session();
+		http_request( 'GET', '/wp-login.php' );
+		http_request( 'POST', '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'wp-submit' => 'Log In', 'testcookie' => '1', 'redirect_to' => '/wp-admin/' ) );
+	}
+	use_session( $admin_session );
+	$response = http_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main' );
+	use_session( $session );
+	return $response;
+}
+
+/** The requests that the fake PayPal REST API received after the first $from ones ("METHOD /path"). */
+function paypal_api_requests( $from = 0 ) {
+	return array_slice( paypal_api_state()['requests'], $from );
+}
+
+/**
+ * Sends a webhook event to the site's sandbox webhook URL like PayPal does (JSON, the PAYPAL-* headers, no browser cookies).
+ * The fake signature verification answers SUCCESS only for the signature 'e2e-signed' (and a webhook ID that exists in the fake API).
+ */
+function send_paypal_webhook( $event_type, $resource, $signature = 'e2e-signed' ) {
+	global $cookie_jar;
+	static $number = 0;
+	$number++;
+	$event   = array(
+		'id'            => 'WH-E2E-' . $number,
+		'event_type'    => $event_type,
+		'resource_type' => 'capture',
+		'summary'       => 'E2E ' . $event_type,
+		'resource'      => $resource,
+	);
+	$headers = array(
+		'Content-Type: application/json',
+		'PAYPAL-TRANSMISSION-ID: e2e-transmission-' . $number,
+		'PAYPAL-TRANSMISSION-TIME: ' . gmdate( 'Y-m-d\TH:i:s\Z' ),
+		'PAYPAL-CERT-URL: https://api.sandbox.paypal.com/v1/notifications/certs/CERT-E2E',
+		'PAYPAL-AUTH-ALGO: SHA256withRSA',
+		'PAYPAL-TRANSMISSION-SIG: ' . $signature,
+	);
+	$session = $cookie_jar;
+	use_session( null );
+	$response = http_request( 'POST', '/?action=wpsc_paypal_webhook_event&mode=sandbox', json_encode( $event ), $headers );
+	use_session( $session );
+	return $response;
+}
+
+/** A PayPal capture as the PAYMENT.CAPTURE.* webhook events have it. */
+function capture_resource( $capture_id, $status, $value = '9.99', $currency = 'USD' ) {
+	return array(
+		'id'     => $capture_id,
+		'status' => $status,
+		'amount' => array(
+			'currency_code' => $currency,
+			'value'         => $value,
+		),
+	);
+}
+
+/** The PayPal checkout payments that the plugin passed to add-ons (see mu-plugin-e2e-fakes.php): a list of txn_id and status. */
+function ppcp_processed() {
+	$processed = get_site_option_value( 'wpsc_e2e_ppcp_processed_ipn' );
+	return is_array( $processed ) ? $processed : array();
 }
 
 /** Opens the cart page and submits one of its forms (with $field, and $value when given), with these field changes. */
@@ -1103,6 +1177,8 @@ if ( null !== $button ) {
 	check( 'The order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_email_address' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
 	check( 'The buyer and the seller get their emails', null !== find_email( 'ppcp-buyer@example.com', 'Thank you for the purchase' ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ), json_encode( emails() ) );
 	check( 'The cart ID cookie is removed after the payment', null === cookie_value( 'simple_cart_id' ) );
+	$paid_order      = $order;
+	$paid_capture_id = $capture_id;
 
 	$emails_after_payment = count( emails() );
 	$response             = ppcp_capture_order( $button, $paypal_order_2 );
@@ -1131,7 +1207,12 @@ if ( null !== $button ) {
 	$order = $cart['cart_cpt_id'];
 	check( 'The order is saved as pending and published in the orders list', 'Pending' === $cart['order_status'] && 'publish' === $cart['post_status'], $cart['order_status'] . ' / ' . $cart['post_status'] );
 	check( 'The pending order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
-	check( 'No emails are sent for the pending order (the buyer email has the download link)', 0 === count( emails() ), json_encode( emails() ) );
+	$pending_email = find_email( 'notify@example.com', 'Pending PayPal payment for order #' . $order );
+	check(
+		'The seller gets an email about the pending payment; the buyer gets no email (the purchase email has the download link)',
+		1 === count( emails() ) && null !== $pending_email && false !== strpos( $pending_email['message'], $capture_id ) && false === strpos( $pending_email['message'], 'e2e-ebook.pdf' ),
+		json_encode( emails() )
+	);
 	check( 'The cart ID cookie is removed', null === cookie_value( 'simple_cart_id' ) );
 	$thank_you = http_request( 'GET', $ids['return_url'] . ( false === strpos( $ids['return_url'], '?' ) ? '?' : '&' ) . 'cart_id=' . rawurlencode( $cart_id ) . '&_wpnonce=' . rawurlencode( $button['thank_you_nonce'] ) );
 	check(
@@ -1147,7 +1228,105 @@ if ( null !== $button ) {
 		is_array( $response['json'] ) && false === $response['json']['success'] && false !== strpos( (string) $response['json']['err_msg'], 'already placed' ) && 'CREATED' === paypal_order_status( $paypal_order_2 ),
 		response_text( $response ) . ' PayPal order status: ' . paypal_order_status( $paypal_order_2 )
 	);
-	check( '... and the pending order doesn\'t change', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Pending' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ) );
+	check( '... and the pending order doesn\'t change', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Pending' === get_cart( $cart_id )['order_status'] && 1 === count( emails() ) );
+	$pending_order      = $order;
+	$pending_cart_id    = $cart_id;
+	$pending_capture_id = $capture_id;
+}
+delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+
+/*
+ * The PayPal webhook. PayPal sends a webhook only the event types it was created with, so after a plugin update the admin's dashboard
+ * (admin_init) updates the event types of the site's webhook, or creates the webhook if the site has none. Then PayPal completes
+ * or denies a capture that it held as PENDING: the PAYMENT.CAPTURE.COMPLETED or DENIED webhook event updates the pending order.
+ */
+section( 'PayPal checkout webhook (PPCP)' );
+//A webhook created by an older version, without the PAYMENT.CAPTURE.COMPLETED and DENIED events.
+$old_event_types = array();
+foreach ( array( 'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.REFUNDED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED' ) as $type ) {
+	$old_event_types[] = array( 'name' => $type );
+}
+$api_state                                  = paypal_api_state();
+$api_state['webhooks']['E2EWEBHOOK-OLD']    = array(
+	'id'          => 'E2EWEBHOOK-OLD',
+	'url'         => 'https://127.0.0.1/?action=wpsc_paypal_webhook_event&mode=sandbox',
+	'event_types' => $old_event_types,
+);
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+set_site_option_value( 'wpsc_paypal_webhook_id_sandbox', 'E2EWEBHOOK-OLD' );
+delete_site_option_value( 'wpsc_paypal_webhook_event_types_sandbox' );
+$requests_before = count( paypal_api_state()['requests'] );
+$response = open_admin_settings_page();
+check( 'The admin is logged in and opens the plugin\'s settings page', 200 === $response['status'], response_text( $response ) );
+$webhook_types = array_column( paypal_api_state()['webhooks']['E2EWEBHOOK-OLD']['event_types'], 'name' );
+check(
+	'The dashboard updates the event types of the site\'s existing webhook (PATCH), with the PAYMENT.CAPTURE.COMPLETED and DENIED events',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && in_array( 'PAYMENT.CAPTURE.COMPLETED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.DENIED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.REFUNDED', $webhook_types, true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( $webhook_types )
+);
+check( '... and doesn\'t create another webhook', 1 === count( paypal_api_state()['webhooks'] ) && 'E2EWEBHOOK-OLD' === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( 'The next dashboard pages don\'t call PayPal again', array() === paypal_api_requests( $requests_before ), json_encode( paypal_api_requests( $requests_before ) ) );
+
+//A site without a webhook.
+delete_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+delete_site_option_value( 'wpsc_paypal_webhook_event_types_sandbox' );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id    = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhooks      = paypal_api_state()['webhooks'];
+$webhook_types = isset( $webhooks[ $webhook_id ] ) ? array_column( $webhooks[ $webhook_id ]['event_types'], 'name' ) : array();
+check(
+	'On a site without a webhook, the dashboard creates it for the sandbox webhook URL, with the PAYMENT.CAPTURE.COMPLETED and DENIED events',
+	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && isset( $webhooks[ $webhook_id ] ) && 'E2EWEBHOOK-OLD' !== $webhook_id
+		&& false !== strpos( $webhooks[ $webhook_id ]['url'], '?action=wpsc_paypal_webhook_event&mode=sandbox' ) && in_array( 'PAYMENT.CAPTURE.COMPLETED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.DENIED', $webhook_types, true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( $webhooks )
+);
+
+if ( isset( $pending_order ) ) {
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ), 'forged' );
+	check( 'A PAYMENT.CAPTURE.COMPLETED event that fails the signature verification doesn\'t change the pending order', 'Pending' === get_cart( $pending_cart_id )['order_status'] && 0 === count( emails() ) && 0 === count( ppcp_processed() ) );
+
+	$response = send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ) );
+	$cart     = get_cart( $pending_cart_id );
+	check( 'PAYMENT.CAPTURE.COMPLETED for the pending capture marks the order as paid', 200 === $response['status'] && 'Paid' === $cart['order_status'] && 'publish' === $cart['post_status'] && $pending_capture_id === post_meta( $pending_order, 'wpsc_txn_id' ), response_text( $response ) . ' ' . $cart['order_status'] );
+	$buyer_email = find_email( 'ppcp-buyer@example.com', 'Thank you for the purchase' );
+	check(
+		'... the buyer gets the purchase email with the download link, and the seller the sale notification',
+		null !== $buyer_email && false !== strpos( $buyer_email['message'], 'e2e-ebook.pdf' ) && false !== strpos( $buyer_email['message'], $pending_capture_id ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ) && 2 === count( emails() ),
+		json_encode( emails() )
+	);
+	$processed = ppcp_processed();
+	check( '... and the payment is passed to add-ons (the PayPal checkout payment hook), as completed', 1 === count( $processed ) && $pending_capture_id === $processed[0]['txn_id'] && 'Completed' === $processed[0]['status'], json_encode( $processed ) );
+
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ) );
+	check( 'The same event sent again doesn\'t send the emails again or call the hook again', 2 === count( emails() ) && 1 === count( ppcp_processed() ) && 'Paid' === get_cart( $pending_cart_id )['order_status'], json_encode( emails() ) );
+}
+
+if ( isset( $paid_order ) ) {
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $paid_capture_id, 'COMPLETED' ) );
+	check( 'PAYMENT.CAPTURE.COMPLETED for an order that was paid at checkout changes nothing (no emails, no hook)', 'Paid' === post_meta( $paid_order, 'wpsc_order_status' ) && 0 === count( emails() ) && 0 === count( ppcp_processed() ), json_encode( emails() ) );
+}
+
+//A pending capture that PayPal denies.
+new_session();
+add_to_cart( 'E2E Ebook' );
+$cart_id = cookie_value( 'simple_cart_id' );
+$button  = ppcp_button();
+if ( null !== $button ) {
+	set_site_option_value( 'wpsc_e2e_paypal_capture_status', 'PENDING' );
+	$response   = ppcp_capture_order( $button, ppcp_create_order( $button ) );
+	$capture_id = is_array( $response['json'] ) && isset( $response['json']['capture_id'] ) ? $response['json']['capture_id'] : '';
+	delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+	check( 'Another PENDING capture is saved as a pending order', '' !== $capture_id && 'Pending' === get_cart( $cart_id )['order_status'], response_text( $response ) );
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.DENIED', capture_resource( $capture_id, 'DECLINED' ) );
+	check( 'PAYMENT.CAPTURE.DENIED for the pending capture marks the order as Denied, without emails or the payment hook', 'Denied' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ) && 0 === count( ppcp_processed() ), get_cart( $cart_id )['order_status'] . ' ' . json_encode( emails() ) );
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $capture_id, 'COMPLETED' ) );
+	check( '... and a later PAYMENT.CAPTURE.COMPLETED for it changes nothing', 'Denied' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ), json_encode( emails() ) );
 }
 delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
 $ppcp_settings['ppcp_checkout_enable'] = '';

@@ -183,6 +183,99 @@ class PayPal_Webhook {
 	}
 
 	/**
+	 * Replaces the event types of the existing webhook with the current list (see get_event_types()) via PayPal API.
+	 * It will update the webhook based on the mode and credentials set in the $this->paypal_req_api object.
+	 *
+	 * @see https://developer.paypal.com/docs/api/webhooks/v1/#webhooks_update
+	 */
+	public function update_event_types() {
+		$types = array();
+		foreach ( self::get_event_types() as $type ) {
+			$types[] = array( 'name' => $type );
+		}
+
+		$params = array(
+			array(
+				'op'    => 'replace',
+				'path'  => '/event_types',
+				'value' => $types,
+			),
+		);
+
+		$endpoint = '/v1/notifications/webhooks/' . $this->get_id();
+
+		$response = $this->paypal_req_api->patch( $endpoint, $params );
+		if ( $response !== false ) {
+			//Response is a success!
+			return $response;
+		} else {
+			//Error response. Convert to WP_Error object so it can be handled easily by the caller
+			$last_error = $this->paypal_req_api->get_last_error();
+			$response = new \WP_Error();
+			if ( isset( $last_error['error_code'] ) && isset( $last_error['error_message'] ) ) {
+				$response->add( $last_error['error_code'], $last_error['error_message'] );
+			} else {
+				$response->add( 'UNKNOWN_ERROR', 'Unknown error occurred while updating the webhook event types.' );
+			}
+			return $response;
+		}
+	}
+
+	/**
+	 * Makes sure that the webhook of the given mode exists and receives the current event types (see get_event_types()), so the site
+	 * gets new event types after a plugin update without the webhook being recreated by hand: updates the event types of the existing
+	 * webhook, or creates the webhook if there is none. The event types it was done for are saved, so PayPal is called again only when
+	 * the list changes. After a failure it tries again a day later (it runs in the admin, see check_and_update_webhooks_for_this_site()).
+	 *
+	 * @param string $mode The mode (`production` or `sandbox`).
+	 */
+	public function check_and_update_webhook_for_mode( $mode ) {
+		if ( 'sandbox' === $mode ) {
+			$client_id = $this->sandbox_client_id;
+			$secret    = $this->sandbox_secret;
+		} else {
+			$mode      = 'production';
+			$client_id = $this->live_client_id;
+			$secret    = $this->live_secret;
+		}
+		if ( empty( $client_id ) || empty( $secret ) ) {
+			//No API credentials for this mode.
+			return;
+		}
+
+		$event_types = implode( ',', self::get_event_types() );
+		if ( PayPal_Utility_Functions::get_option( 'paypal_webhook_event_types_' . $mode ) === $event_types ) {
+			//Already done for the current event types.
+			return;
+		}
+		$retry_transient = PayPal_Utility_Functions::auto_prefix( 'paypal_webhook_update_retry_' . $mode, '_' );
+		if ( get_transient( $retry_transient ) ) {
+			//It failed less than a day ago.
+			return;
+		}
+
+		$this->set_mode_and_api_creds_for_webhook( $mode, $client_id, $secret );
+		if ( $this->get_id() ) {
+			$response = $this->update_event_types();
+			$success  = ! is_wp_error( $response );
+			$msg      = $success ? 'The webhook event types have been updated.' : $response->get_error_message();
+		} else {
+			$ret     = $this->check_and_create_webhook();
+			$success = isset( $ret['status'] ) && 'yes' === $ret['status'];
+			$msg     = isset( $ret['msg'] ) ? $ret['msg'] : '';
+		}
+
+		if ( $success ) {
+			PayPal_Utility_Functions::update_option( 'paypal_webhook_event_types_' . $mode, $event_types );
+			delete_transient( $retry_transient );
+			PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode: ' . $msg, true );
+		} else {
+			set_transient( $retry_transient, '1', DAY_IN_SECONDS );
+			PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode failed (it will be tried again in a day). Error: ' . $msg, false );
+		}
+	}
+
+	/**
 	 * Deletes the Webhook via PayPal API
 	 * It will delete the webhook based on the mode and credentials set in the $this->paypal_req_api object.
 	 */
@@ -278,6 +371,8 @@ class PayPal_Webhook {
 			'PAYMENT.SALE.COMPLETED',              // A payment is made on a subscription.
 			'PAYMENT.SALE.REFUNDED',               // A merchant refunds a sale.
 			'PAYMENT.SALE.REVERSED',               // A payment is reversed on a subscription.
+			'PAYMENT.CAPTURE.COMPLETED',           // A payment capture completes (also one that PayPal held as PENDING).
+			'PAYMENT.CAPTURE.DENIED',              // A payment capture that PayPal held as PENDING is denied.
 			'PAYMENT.CAPTURE.REFUNDED',            // A merchant refunds a payment capture.
 			'PAYMENT.CAPTURE.REVERSED',            // A payment capture is reversed.
 			'BILLING.SUBSCRIPTION.CREATED',        // A subscription is created.

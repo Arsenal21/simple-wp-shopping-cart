@@ -73,6 +73,14 @@ class PayPal_Webhook_Event_Handler {
 				// A merchant refunded a sale.
 				$this->handle_payment_refunded('sale_refunded', $event, $mode );
 				break;
+			case 'PAYMENT.CAPTURE.COMPLETED':
+				// A payment capture completed. For a capture that PayPal held as PENDING, the pending order is now paid.
+				PayPal_Utility_IPN_Related::handle_pending_capture_webhook_event( $event, 'completed' );
+				break;
+			case 'PAYMENT.CAPTURE.DENIED':
+				// A payment capture that PayPal held as PENDING was denied.
+				PayPal_Utility_IPN_Related::handle_pending_capture_webhook_event( $event, 'denied' );
+				break;
 			case 'PAYMENT.CAPTURE.REFUNDED':
 				// A merchant refunded a payment capture.
 				$this->handle_payment_refunded('capture_refunded', $event, $mode );

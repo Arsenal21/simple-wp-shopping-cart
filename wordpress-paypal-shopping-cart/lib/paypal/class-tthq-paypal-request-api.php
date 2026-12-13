@@ -267,6 +267,49 @@ class PayPal_Request_API {
 	}
 
 	/**
+	 * Make PATCH API request
+	 *
+	 * @param  string $endpoint
+	 * Endpoint to make request to. Example: '/v1/notifications/webhooks/{webhook_id}'
+	 * @param  array $params
+	 * The JSON patch operations to send. Example: array( array( 'op' => 'replace', 'path' => '/event_types', 'value' => array(...) ) )
+	 * @return mixed
+	 * `object` on success, `false` on error
+	 */
+	public function patch( $endpoint, $params = array(), $additional_args = array() ) {
+
+		$this->before_request();
+
+		$headers = $this->get_headers_using_bearer_token();
+
+		//The request URL.
+		$api_base_url = $this->get_api_base_url();
+		$request_url = $api_base_url . $endpoint;
+
+		//Add the request URL to the additional args so it can be logged (if needed).
+		$additional_args['request_url'] = $request_url;
+
+		//Create the arguments for the request.
+		$args = array(
+			'method' => 'PATCH',
+			'headers' => $headers,
+			'body' => json_encode( $params ),
+		);
+
+		//Set the default timeout to 60 seconds.
+		$args['timeout'] = apply_filters( PayPal_Utility_Functions::hook('paypal_api_request_timeout'), 60 );
+
+		//Execute the request.
+		$res = wp_remote_request( $request_url, $args );
+
+		//PATCH success response status code is 200 by default
+		$status_code = isset( $additional_args['status_code'] ) ? $additional_args['status_code'] : 200;
+		$return = $this->process_request_result( $res, $status_code, $additional_args );
+
+		return $return;
+	}
+
+	/**
 	 * Make DELETE API request
 	 * @param mixed $endpoint
 	 * @param mixed $params

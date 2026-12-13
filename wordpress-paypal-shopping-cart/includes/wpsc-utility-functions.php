@@ -50,6 +50,11 @@ function wpsc_is_txn_already_processed( $order_id, $ipn_data ){
     $transaction_id = get_post_meta( $order_id, 'wpsc_txn_id', true );
     if (! empty( $transaction_id )) {
         if ($transaction_id == $txn_id) { 
+            //A pending order (a PayPal checkout capture that PayPal holds as PENDING) already has the capture ID, but its payment
+            //isn't processed yet: the PAYMENT.CAPTURE.COMPLETED webhook event completes it.
+            if ( 'Pending' === get_post_meta( $order_id, 'wpsc_order_status', true ) ) {
+                return false;
+            }
             //this transaction has been already processed once
             return true;
         }
