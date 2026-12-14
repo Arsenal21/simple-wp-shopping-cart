@@ -651,6 +651,17 @@ function paypal_api_requests( $from = 0 ) {
 	return array_slice( paypal_api_state()['requests'], $from );
 }
 
+/** A webhook in the fake PayPal REST API (its ID, app = the client ID that created it, URL and event types), or null. */
+function paypal_webhook( $webhook_id ) {
+	$webhooks = paypal_api_state()['webhooks'];
+	return is_string( $webhook_id ) && isset( $webhooks[ $webhook_id ] ) ? $webhooks[ $webhook_id ] : null;
+}
+
+/** The site's sandbox webhook URL (the plugin gives PayPal the HTTPS URL of the site). */
+function paypal_webhook_url() {
+	return str_replace( 'http://', 'https://', rtrim( getenv( 'E2E_URL' ), '/' ) ) . '/?action=wpsc_paypal_webhook_event&mode=sandbox';
+}
+
 /**
  * Sends a webhook event to the site's sandbox webhook URL like PayPal does (JSON, the PAYPAL-* headers, no browser cookies).
  * The fake signature verification answers SUCCESS only for the signature 'e2e-signed' (and a webhook ID that exists in the fake API).
@@ -1249,12 +1260,13 @@ foreach ( array( 'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.REFUNDED', 'PAYMENT.CAP
 $api_state                                  = paypal_api_state();
 $api_state['webhooks']['E2EWEBHOOK-OLD']    = array(
 	'id'          => 'E2EWEBHOOK-OLD',
-	'url'         => 'https://127.0.0.1/?action=wpsc_paypal_webhook_event&mode=sandbox',
+	'app'         => 'e2e-client-id',
+	'url'         => paypal_webhook_url(),
 	'event_types' => $old_event_types,
 );
 set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
 set_site_option_value( 'wpsc_paypal_webhook_id_sandbox', 'E2EWEBHOOK-OLD' );
-delete_site_option_value( 'wpsc_paypal_webhook_event_types_sandbox' );
+delete_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
 $requests_before = count( paypal_api_state()['requests'] );
 $response = open_admin_settings_page();
 check( 'The admin is logged in and opens the plugin\'s settings page', 200 === $response['status'], response_text( $response ) );
@@ -1269,19 +1281,74 @@ $requests_before = count( paypal_api_state()['requests'] );
 open_admin_settings_page();
 check( 'The next dashboard pages don\'t call PayPal again', array() === paypal_api_requests( $requests_before ), json_encode( paypal_api_requests( $requests_before ) ) );
 
-//A site without a webhook.
-delete_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
-delete_site_option_value( 'wpsc_paypal_webhook_event_types_sandbox' );
+//The site moved to another domain: its webhook in PayPal (and the last check) has the old URL.
+$api_state = paypal_api_state();
+$api_state['webhooks']['E2EWEBHOOK-OLD']['url'] = 'https://old-domain.example/?action=wpsc_paypal_webhook_event&mode=sandbox';
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+$webhook_check        = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+$webhook_check['url'] = 'https://old-domain.example/?action=wpsc_paypal_webhook_event&mode=sandbox';
+set_site_option_value( 'wpsc_paypal_webhook_check_sandbox', $webhook_check );
 $requests_before = count( paypal_api_state()['requests'] );
 open_admin_settings_page();
-$webhook_id    = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
-$webhooks      = paypal_api_state()['webhooks'];
-$webhook_types = isset( $webhooks[ $webhook_id ] ) ? array_column( $webhooks[ $webhook_id ]['event_types'], 'name' ) : array();
 check(
-	'On a site without a webhook, the dashboard creates it for the sandbox webhook URL, with the PAYMENT.CAPTURE.COMPLETED and DENIED events',
-	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && isset( $webhooks[ $webhook_id ] ) && 'E2EWEBHOOK-OLD' !== $webhook_id
-		&& false !== strpos( $webhooks[ $webhook_id ]['url'], '?action=wpsc_paypal_webhook_event&mode=sandbox' ) && in_array( 'PAYMENT.CAPTURE.COMPLETED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.DENIED', $webhook_types, true ),
-	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( $webhooks )
+	'After a domain change, the dashboard updates the URL of the site\'s webhook to the new webhook URL (PATCH)',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && paypal_webhook_url() === paypal_api_state()['webhooks']['E2EWEBHOOK-OLD']['url'] && 1 === count( paypal_api_state()['webhooks'] ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+
+//The webhook was deleted in the PayPal account, and a plugin update changes the event types.
+$api_state = paypal_api_state();
+unset( $api_state['webhooks']['E2EWEBHOOK-OLD'] );
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+$webhook_check                = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+$webhook_check['event_types'] = 'PAYMENT.SALE.COMPLETED';
+set_site_option_value( 'wpsc_paypal_webhook_check_sandbox', $webhook_check );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+check(
+	'When the webhook no longer exists in PayPal (the PATCH answers 404), the dashboard creates a new one for the sandbox webhook URL, with the current event types',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true )
+		&& null !== $webhook && 'E2EWEBHOOK-OLD' !== $webhook_id && 'e2e-client-id' === $webhook['app'] && paypal_webhook_url() === $webhook['url'] && in_array( 'PAYMENT.CAPTURE.COMPLETED', array_column( $webhook['event_types'], 'name' ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( '... and it isn\'t tried again on the next dashboard pages (no retry of the deleted ID)', array() === paypal_api_requests( $requests_before ) && false === get_site_option_value( '_transient_wpsc_paypal_webhook_update_retry_sandbox' ), json_encode( paypal_api_requests( $requests_before ) ) );
+$first_account_webhook_id = $webhook_id;
+
+//Another PayPal account is connected (new API credentials): the saved webhook belongs to the app of the first account.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id-2';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret-2';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+check(
+	'After the API credentials change, the dashboard creates a webhook in the new PayPal account for the sandbox webhook URL, with the current event types',
+	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && null !== $webhook && $first_account_webhook_id !== $webhook_id && 'e2e-client-id-2' === $webhook['app']
+		&& paypal_webhook_url() === $webhook['url'] && in_array( 'PAYMENT.CAPTURE.COMPLETED', array_column( $webhook['event_types'], 'name' ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+check( '... and doesn\'t use the webhook of the previous account', ! in_array( 'PATCH /v1/notifications/webhooks/' . $first_account_webhook_id, paypal_api_requests( $requests_before ), true ), json_encode( paypal_api_requests( $requests_before ) ) );
+$second_account_webhook_id = $webhook_id;
+$requests_before           = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( '... and the next dashboard pages don\'t call PayPal again', array() === paypal_api_requests( $requests_before ), json_encode( paypal_api_requests( $requests_before ) ) );
+
+//The first account is connected again. Its app already has a webhook for the site's URL, and PayPal doesn't create a second one.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check(
+	'When the first account is connected again, the dashboard uses the webhook its app already has for the site\'s URL',
+	$first_account_webhook_id === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) && ! in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true )
+		&& in_array( 'GET /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && 2 === count( paypal_api_state()['webhooks'] ) && false === get_site_option_value( '_transient_wpsc_paypal_webhook_update_retry_sandbox' ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
 );
 
 if ( isset( $pending_order ) ) {

@@ -102,11 +102,16 @@ the button's createOrder and onApprove scripts send. The buyer opens the cart pa
   that the payment confirmation is awaited, without the download link.
   Paying again in the other tab is refused before the capture (fixed after 5.3.6: before, the order wasn't saved and the buyer could pay again).
 
-**PayPal checkout webhook (PPCP)** (the fake PayPal REST API also creates, gets and updates webhooks, and verifies the webhook signature:
-`SUCCESS` only for the signature `e2e-signed` and a webhook that exists in it). The runner logs in as the admin to open the plugin's settings page,
-and sends the webhook events to the sandbox webhook URL like PayPal does (JSON with the `PAYPAL-*` headers). Added after 5.3.6:
+**PayPal checkout webhook (PPCP)** (the fake PayPal REST API also creates, lists, gets and updates webhooks, and verifies the webhook signature:
+`SUCCESS` only for the signature `e2e-signed` and a webhook that exists in it. Like in PayPal, a webhook belongs to the app (client ID) that created it:
+other apps get 404 for it, and an app can't create a second webhook for the same URL). The runner logs in as the admin to open the plugin's settings page,
+and sends the webhook events to the sandbox webhook URL like PayPal does (JSON with the `PAYPAL-*` headers). Added after 5.3.7:
 - The site's existing webhook, created with the old event types, gets the `PAYMENT.CAPTURE.COMPLETED` and `DENIED` events (PATCH) when the admin
-  opens a dashboard page; no second webhook is created; the next pages don't call PayPal. A site without a webhook gets one, for its sandbox webhook URL.
+  opens a dashboard page; no second webhook is created; the next pages don't call PayPal.
+- After a domain change, the webhook's URL is updated to the site's new webhook URL (PATCH).
+- A webhook deleted in the PayPal account (the PATCH answers 404): a new one is created for the sandbox webhook URL, and the deleted ID isn't tried again.
+- Another PayPal account connected (new client ID): a webhook is created in the new account, the previous account's webhook isn't used; the next
+  pages don't call PayPal. The first account connected again: the webhook its app already has for the site's URL is used (no second one is created).
 - `PAYMENT.CAPTURE.COMPLETED` for the pending capture: with a signature that fails the verification, nothing changes; verified, the order is paid,
   the buyer gets the purchase email with the download link and the seller the sale notification, and the PayPal checkout payment hook runs;
   the same event sent again changes nothing. For an order that was paid at checkout, the event changes nothing.

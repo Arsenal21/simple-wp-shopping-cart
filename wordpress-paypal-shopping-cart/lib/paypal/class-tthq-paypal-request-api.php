@@ -370,12 +370,16 @@ class PayPal_Request_API {
 		}
 
 		if ($status_code !== $res['response']['code']) {
+			$this->last_error['http_code'] = $res['response']['code'];//HTTP error code (ex: 400)
 			if (! empty( $res['body'] )) {
 				$body = json_decode( $res['body'], true );
 				if (isset( $body['error'] )) {
 					$this->last_error['error_message'] = $body['error_description'];
 					$this->last_error['error_code'] = $body['error'];//String error code (ex: "invalid_client")
-					$this->last_error['http_code'] = $res['response']['code'];//HTTP error code (ex: 400)
+				} elseif (isset( $body['name'] )) {
+					//The REST API error format (ex: {"name": "INVALID_RESOURCE_ID", "message": "..."}).
+					$this->last_error['error_message'] = isset( $body['message'] ) ? $body['message'] : $body['name'];
+					$this->last_error['error_code'] = $body['name'];
 				}
 			} else {
 				//Empty body response.
