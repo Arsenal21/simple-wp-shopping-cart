@@ -147,7 +147,7 @@ Each one can also be run by hand from the repository folder.
 ## PHPUnit ([phpunit/tests/](phpunit/tests/))
 
 **Plugin smoke test** (test-plugin-smoke.php)
-- The plugin loads; the `WP_CART_VERSION` constant matches the `Version:` plugin header.
+- The plugin loads; the `WP_CART_VERSION` constant and the readme's `Stable tag:` match the `Version:` plugin header.
 - Activation saves the default settings (cart title and empty text, buyer and seller emails, Stripe shipping countries) and the private key.
 - Activating again (as a plugin update does) keeps the saved settings, the private key and the activation time.
 - On a new install, activation creates the Thank You page (`[wpsc_thank_you]`) and saves it as the return URL; activating again doesn't create a second one (fixed after 5.3.4).
