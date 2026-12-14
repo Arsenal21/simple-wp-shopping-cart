@@ -112,6 +112,11 @@ and sends the webhook events to the sandbox webhook URL like PayPal does (JSON w
 - A webhook deleted in the PayPal account (the PATCH answers 404): a new one is created for the sandbox webhook URL, and the deleted ID isn't tried again.
 - Another PayPal account connected (new client ID): a webhook is created in the new account, the previous account's webhook isn't used; the next
   pages don't call PayPal. The first account connected again: the webhook its app already has for the site's URL is used (no second one is created).
+- With the onboarding "completed" (the requests use a cached access token): saving new credentials in the "API Credentials" form deletes the cached
+  token, and the webhook is then created in the new account. Credentials changed without the form while a token of the previous ones is cached:
+  a new token is created, and the webhook of the new account is used.
+- PayPal checkout enabled with API credentials only for the other mode, or with none (the account was disconnected): the dashboard pages, the plugin's
+  PayPal settings page and the Plugins page load normally (before, the webhook check stopped every admin page with "PayPal API credentials are not set").
 - `PAYMENT.CAPTURE.COMPLETED` for the pending capture: with a signature that fails the verification, nothing changes; verified, the order is paid,
   the buyer gets the purchase email with the download link and the seller the sale notification, and the PayPal checkout payment hook runs;
   the same event sent again changes nothing. For an order that was paid at checkout, the event changes nothing.

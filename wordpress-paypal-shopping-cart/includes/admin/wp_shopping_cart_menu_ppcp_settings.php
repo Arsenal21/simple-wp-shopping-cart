@@ -90,12 +90,26 @@ class WPSC_PPCP_settings_page
         }
 
 		if (isset($_POST['wpsc_ppcp_api_credentials_submit']) && check_admin_referer('wpsc_ppcp_api_credentials_submit_nonce')) {
+			$credential_keys = array('paypal-live-client-id', 'paypal-live-secret-key', 'paypal-sandbox-client-id', 'paypal-sandbox-secret-key');
+			$saved_credentials = array();
+			foreach ($credential_keys as $credential_key) {
+				$saved_credentials[$credential_key] = (string) $this->settings->get_value($credential_key);
+			}
 			$this->settings->set_value('paypal-live-client-id', (isset($_POST['paypal-live-client-id']) ? sanitize_text_field($_POST['paypal-live-client-id']) : ''));
 			$this->settings->set_value('paypal-live-secret-key', (isset($_POST['paypal-live-secret-key']) ? sanitize_text_field($_POST['paypal-live-secret-key']) : ''));
 			$this->settings->set_value('paypal-sandbox-client-id', (isset($_POST['paypal-sandbox-client-id']) ? sanitize_text_field($_POST['paypal-sandbox-client-id']) : ''));
 			$this->settings->set_value('paypal-sandbox-secret-key', (isset($_POST['paypal-sandbox-secret-key']) ? sanitize_text_field($_POST['paypal-sandbox-secret-key']) : ''));
 
 			$this->settings->save();
+
+			//The cached access token (kept for 8 hours) belongs to the previous credentials. Delete it, so the next requests to PayPal
+			//(the checkout and the webhook check) use a token of the new credentials and go to the new PayPal account.
+			foreach ($credential_keys as $credential_key) {
+				if ((string) $this->settings->get_value($credential_key) !== $saved_credentials[$credential_key]) {
+					PayPal_Bearer::delete_cached_token();
+					break;
+				}
+			}
 			echo '<div class="notice notice-success"><p>' . esc_html__('PayPal API settings updated successfully.', 'wordpress-simple-paypal-shopping-cart') . '</p></div>';
 		}
 

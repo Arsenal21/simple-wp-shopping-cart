@@ -632,6 +632,11 @@ function paypal_order_status( $paypal_order_id ) {
  * (the workflow installs the site with the user admin / admin) in a browser session of its own; the current session is kept.
  */
 function open_admin_settings_page() {
+	return admin_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main' );
+}
+
+/** Sends a request as the logged-in admin (the admin's session is kept between the calls). */
+function admin_request( $method, $endpoint, $fields = null ) {
 	global $cookie_jar;
 	static $admin_session = null;
 	$session = $cookie_jar;
@@ -641,9 +646,51 @@ function open_admin_settings_page() {
 		http_request( 'POST', '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'wp-submit' => 'Log In', 'testcookie' => '1', 'redirect_to' => '/wp-admin/' ) );
 	}
 	use_session( $admin_session );
-	$response = http_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main' );
+	$response = http_request( $method, $endpoint, $fields );
 	use_session( $session );
 	return $response;
+}
+
+/** An admin page loaded normally: HTTP 200 with the admin menu, not a wp_die() page. */
+function is_admin_page_loaded( $response ) {
+	return 200 === $response['status'] && false !== strpos( $response['body'], 'id="adminmenu"' ) && false === strpos( $response['body'], 'PayPal API credentials are not set' );
+}
+
+/** Saves the PPCP API credentials with the form of the plugin's "API Credentials" settings page, as the admin. */
+function save_ppcp_api_credentials_form( $credentials ) {
+	$page_url = '/wp-admin/admin.php?page=wpsc-menu-main&action=ppcp-settings&subtab=api-credentials';
+	$page     = admin_request( 'GET', $page_url );
+	if ( ! preg_match( '/name="_wpnonce" value="([^"]+)"/', $page['body'], $nonce ) ) {
+		return $page;
+	}
+	$fields = array_merge(
+		array(
+			'paypal-live-client-id'     => '',
+			'paypal-live-secret-key'    => '',
+			'paypal-sandbox-client-id'  => '',
+			'paypal-sandbox-secret-key' => '',
+		),
+		$credentials,
+		array(
+			'wpsc_ppcp_api_credentials_submit' => 'Save Changes',
+			'_wpnonce'                         => $nonce[1],
+			'_wp_http_referer'                 => $page_url,
+		)
+	);
+	return admin_request( 'POST', $page_url, $fields );
+}
+
+/** Puts an access token of the given PayPal app (client ID) in the plugin's token cache, as if it was created a moment ago. */
+function cache_paypal_access_token( $client_id ) {
+	set_site_option_value( '_transient_timeout_wpsc-ppcp-bearer-cache-key', (string) ( time() + 8 * 3600 ) );
+	set_site_option_value(
+		'_transient_wpsc-ppcp-bearer-cache-key',
+		array(
+			'token_value'      => 'e2e-access-token-' . $client_id,
+			'created_at'       => time(),
+			'environment_mode' => 'sandbox',
+		)
+	);
 }
 
 /** The requests that the fake PayPal REST API received after the first $from ones ("METHOD /path"). */
@@ -1350,6 +1397,78 @@ check(
 		&& in_array( 'GET /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && 2 === count( paypal_api_state()['webhooks'] ) && false === get_site_option_value( '_transient_wpsc_paypal_webhook_update_retry_sandbox' ),
 	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
 );
+
+/*
+ * The webhook requests use an access token instead of the client ID and secret once the PayPal account is connected (the onboarding is
+ * "completed"). The token is cached for 8 hours: after a credentials change, the cached token still belongs to the previous account.
+ */
+$ppcp_settings['paypal-ppcp-onboarding-sandbox'] = 'completed';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+cache_paypal_access_token( 'e2e-client-id' );
+$response = save_ppcp_api_credentials_form( array( 'paypal-sandbox-client-id' => 'e2e-client-id-3', 'paypal-sandbox-secret-key' => 'e2e-secret-3' ) );
+$ppcp_settings = get_site_option_value( 'wpsc_paypal_ppcp_settings' );
+check(
+	'Saving new API credentials in the "API Credentials" form deletes the cached access token of the previous credentials',
+	is_admin_page_loaded( $response ) && 'e2e-client-id-3' === $ppcp_settings['paypal-sandbox-client-id'] && false === get_site_option_value( '_transient_wpsc-ppcp-bearer-cache-key' ),
+	response_text( $response ) . ' ' . json_encode( get_site_option_value( '_transient_wpsc-ppcp-bearer-cache-key' ) )
+);
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+$check      = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+check(
+	'... and the dashboard then creates the webhook in the new PayPal account (with a token of the new credentials)',
+	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && null !== $webhook && 'e2e-client-id-3' === $webhook['app'] && is_array( $check ) && 'e2e-client-id-3' === $check['client_id'],
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+
+//The credentials change without the form (for example, the settings are imported), and a token of the previous credentials is cached.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id-2';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret-2';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+cache_paypal_access_token( 'e2e-client-id-3' );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$check = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+check(
+	'When the client ID changed and a token of the previous credentials is cached, the dashboard uses a new token: the webhook of the new account is used, not one of the previous account',
+	$second_account_webhook_id === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) && 'e2e-client-id-2' === paypal_api_state()['webhooks'][ $second_account_webhook_id ]['app'] && is_array( $check ) && 'e2e-client-id-2' === $check['client_id']
+		&& in_array( 'POST /v1/oauth2/token', paypal_api_requests( $requests_before ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' )
+);
+unset( $ppcp_settings['paypal-ppcp-onboarding-sandbox'] );
+
+/*
+ * The webhook check runs on every admin page when the PayPal checkout is enabled. Without the API credentials of the current mode (the
+ * account was disconnected, or only the other mode has credentials), the admin pages load normally and the webhooks aren't checked.
+ */
+$saved_credentials = $ppcp_settings;
+$ppcp_settings['paypal-sandbox-client-id']  = '';
+$ppcp_settings['paypal-sandbox-secret-key'] = '';
+$ppcp_settings['paypal-live-client-id']     = 'e2e-live-client-id';
+$ppcp_settings['paypal-live-secret-key']    = 'e2e-live-secret';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+$response        = open_admin_settings_page();
+$plugins_page    = admin_request( 'GET', '/wp-admin/plugins.php' );
+check(
+	'PayPal checkout enabled in sandbox mode with API credentials only for live mode: the dashboard pages load normally (no "credentials are not set" page)',
+	is_admin_page_loaded( $response ) && is_admin_page_loaded( $plugins_page ) && array() === paypal_api_requests( $requests_before ),
+	response_text( $response ) . ' | ' . response_text( $plugins_page ) . ' ' . json_encode( paypal_api_requests( $requests_before ) )
+);
+$ppcp_settings['paypal-live-client-id']  = '';
+$ppcp_settings['paypal-live-secret-key'] = '';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$response     = admin_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main&action=ppcp-settings' );
+$plugins_page = admin_request( 'GET', '/wp-admin/plugins.php' );
+check(
+	'PayPal checkout enabled without any API credentials (the account was disconnected): the dashboard pages, the PayPal settings page included, load normally',
+	is_admin_page_loaded( $response ) && is_admin_page_loaded( $plugins_page ),
+	response_text( $response ) . ' | ' . response_text( $plugins_page )
+);
+$ppcp_settings = $saved_credentials;
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
 
 if ( isset( $pending_order ) ) {
 	reset_fakes();

@@ -234,6 +234,13 @@ class PayPal_Utility_Functions{
 		if ( empty( $settings->get_value( 'ppcp_checkout_enable' ) ) ) {
 			return;
 		}
+		//The PayPal_Webhook object needs the API credentials of the current mode: without them its constructor stops the page with wp_die()
+		//(on every admin page, including the one to connect the account again). Without them, for example after the PayPal account was
+		//disconnected, the webhooks aren't checked.
+		$credentials_prefix = empty( $settings->get_value( 'enable-sandbox-testing' ) ) ? 'paypal-live-' : 'paypal-sandbox-';
+		if ( empty( $settings->get_value( $credentials_prefix . 'client-id' ) ) || empty( $settings->get_value( $credentials_prefix . 'secret-key' ) ) ) {
+			return;
+		}
 		$pp_webhook = new PayPal_Webhook();
 		$pp_webhook->check_and_update_webhook_for_mode( 'production' );
 		$pp_webhook->check_and_update_webhook_for_mode( 'sandbox' );

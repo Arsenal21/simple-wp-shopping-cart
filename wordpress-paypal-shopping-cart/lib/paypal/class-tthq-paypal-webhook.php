@@ -297,6 +297,11 @@ class PayPal_Webhook {
 			return;
 		}
 
+		if ( ! is_array( $saved_check ) || ! isset( $saved_check['client_id'] ) || $saved_check['client_id'] !== $check['client_id'] ) {
+			//Not checked yet for these API credentials. The cached access token (kept for 8 hours) may still be one of the previous
+			//credentials, and the requests would then go to the previous PayPal account: a new token is created.
+			PayPal_Bearer::delete_cached_token();
+		}
 		$this->set_mode_and_api_creds_for_webhook( $mode, $client_id, $secret );
 
 		if ( $this->get_id() && is_array( $saved_check ) && isset( $saved_check['client_id'] ) && $saved_check['client_id'] !== $check['client_id'] ) {
