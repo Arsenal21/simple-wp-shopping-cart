@@ -241,6 +241,10 @@ None
 
 == Changelog ==
 
+= WIP - 5.3.8 =
+- PayPal checkout: a pending order is now completed when PayPal completes the payment (the PAYMENT.CAPTURE.COMPLETED webhook event): the order is marked as Paid and the purchase emails are sent. If PayPal denies the payment (PAYMENT.CAPTURE.DENIED), the order is marked as Denied. The seller gets an email when an order is saved as pending.
+- PayPal checkout: the site's PayPal webhook is created, or its event types are updated after a plugin update, when an admin opens a dashboard page (with the PayPal checkout enabled and API credentials set; the site must use HTTPS). It is checked again when the API credentials or the site's URL change: another connected PayPal account gets its own webhook, and the webhook's URL follows the site's domain. A webhook that was deleted in the PayPal account is created again.
+
 = 5.3.7 =
 - PayPal checkout: when PayPal holds a captured payment as pending (for example for a review), the order is now saved as Pending with the PayPal capture ID, and the buyer is sent to the Thank You page, which says that the payment confirmation is awaited. Before, the order wasn't saved, nothing was shown, and the PayPal buttons came back, so the buyer could pay again.
 - PayPal checkout: a payment from a page opened before the order was placed (paid, or pending at PayPal) is no longer captured; the buyer is asked to reload the page.

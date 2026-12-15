@@ -266,6 +266,7 @@ function find_email( $to, $subject ) {
 function reset_fakes() {
 	delete_site_option_value( 'wpsc_e2e_emails' );
 	delete_site_option_value( 'wpsc_e2e_paypal_requests' );
+	delete_site_option_value( 'wpsc_e2e_ppcp_processed_ipn' );
 }
 
 /**
@@ -579,6 +580,7 @@ function paypal_api_state() {
 	return is_array( $state ) ? $state : array(
 		'next'     => 1,
 		'orders'   => array(),
+		'webhooks' => array(),
 		'requests' => array(),
 	);
 }
@@ -623,6 +625,136 @@ function ppcp_capture_order( $button, $paypal_order_id ) {
 function paypal_order_status( $paypal_order_id ) {
 	$orders = paypal_api_state()['orders'];
 	return isset( $orders[ $paypal_order_id ] ) ? $orders[ $paypal_order_id ]['status'] : '';
+}
+
+/**
+ * The admin opens the plugin's settings page in the dashboard (the admin_init hook runs, as on a real site). The first call logs in
+ * (the workflow installs the site with the user admin / admin) in a browser session of its own; the current session is kept.
+ */
+function open_admin_settings_page() {
+	return admin_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main' );
+}
+
+/** Sends a request as the logged-in admin (the admin's session is kept between the calls). */
+function admin_request( $method, $endpoint, $fields = null ) {
+	global $cookie_jar;
+	static $admin_session = null;
+	$session = $cookie_jar;
+	if ( null === $admin_session ) {
+		$admin_session = new_session();
+		http_request( 'GET', '/wp-login.php' );
+		http_request( 'POST', '/wp-login.php', array( 'log' => 'admin', 'pwd' => 'admin', 'wp-submit' => 'Log In', 'testcookie' => '1', 'redirect_to' => '/wp-admin/' ) );
+	}
+	use_session( $admin_session );
+	$response = http_request( $method, $endpoint, $fields );
+	use_session( $session );
+	return $response;
+}
+
+/** An admin page loaded normally: HTTP 200 with the admin menu, not a wp_die() page. */
+function is_admin_page_loaded( $response ) {
+	return 200 === $response['status'] && false !== strpos( $response['body'], 'id="adminmenu"' ) && false === strpos( $response['body'], 'PayPal API credentials are not set' );
+}
+
+/** Saves the PPCP API credentials with the form of the plugin's "API Credentials" settings page, as the admin. */
+function save_ppcp_api_credentials_form( $credentials ) {
+	$page_url = '/wp-admin/admin.php?page=wpsc-menu-main&action=ppcp-settings&subtab=api-credentials';
+	$page     = admin_request( 'GET', $page_url );
+	if ( ! preg_match( '/name="_wpnonce" value="([^"]+)"/', $page['body'], $nonce ) ) {
+		return $page;
+	}
+	$fields = array_merge(
+		array(
+			'paypal-live-client-id'     => '',
+			'paypal-live-secret-key'    => '',
+			'paypal-sandbox-client-id'  => '',
+			'paypal-sandbox-secret-key' => '',
+		),
+		$credentials,
+		array(
+			'wpsc_ppcp_api_credentials_submit' => 'Save Changes',
+			'_wpnonce'                         => $nonce[1],
+			'_wp_http_referer'                 => $page_url,
+		)
+	);
+	return admin_request( 'POST', $page_url, $fields );
+}
+
+/** Puts an access token of the given PayPal app (client ID) in the plugin's token cache, as if it was created a moment ago. */
+function cache_paypal_access_token( $client_id ) {
+	set_site_option_value( '_transient_timeout_wpsc-ppcp-bearer-cache-key', (string) ( time() + 8 * 3600 ) );
+	set_site_option_value(
+		'_transient_wpsc-ppcp-bearer-cache-key',
+		array(
+			'token_value'      => 'e2e-access-token-' . $client_id,
+			'created_at'       => time(),
+			'environment_mode' => 'sandbox',
+		)
+	);
+}
+
+/** The requests that the fake PayPal REST API received after the first $from ones ("METHOD /path"). */
+function paypal_api_requests( $from = 0 ) {
+	return array_slice( paypal_api_state()['requests'], $from );
+}
+
+/** A webhook in the fake PayPal REST API (its ID, app = the client ID that created it, URL and event types), or null. */
+function paypal_webhook( $webhook_id ) {
+	$webhooks = paypal_api_state()['webhooks'];
+	return is_string( $webhook_id ) && isset( $webhooks[ $webhook_id ] ) ? $webhooks[ $webhook_id ] : null;
+}
+
+/** The site's sandbox webhook URL (the plugin gives PayPal the HTTPS URL of the site). */
+function paypal_webhook_url() {
+	return str_replace( 'http://', 'https://', rtrim( getenv( 'E2E_URL' ), '/' ) ) . '/?action=wpsc_paypal_webhook_event&mode=sandbox';
+}
+
+/**
+ * Sends a webhook event to the site's sandbox webhook URL like PayPal does (JSON, the PAYPAL-* headers, no browser cookies).
+ * The fake signature verification answers SUCCESS only for the signature 'e2e-signed' (and a webhook ID that exists in the fake API).
+ */
+function send_paypal_webhook( $event_type, $resource, $signature = 'e2e-signed' ) {
+	global $cookie_jar;
+	static $number = 0;
+	$number++;
+	$event   = array(
+		'id'            => 'WH-E2E-' . $number,
+		'event_type'    => $event_type,
+		'resource_type' => 'capture',
+		'summary'       => 'E2E ' . $event_type,
+		'resource'      => $resource,
+	);
+	$headers = array(
+		'Content-Type: application/json',
+		'PAYPAL-TRANSMISSION-ID: e2e-transmission-' . $number,
+		'PAYPAL-TRANSMISSION-TIME: ' . gmdate( 'Y-m-d\TH:i:s\Z' ),
+		'PAYPAL-CERT-URL: https://api.sandbox.paypal.com/v1/notifications/certs/CERT-E2E',
+		'PAYPAL-AUTH-ALGO: SHA256withRSA',
+		'PAYPAL-TRANSMISSION-SIG: ' . $signature,
+	);
+	$session = $cookie_jar;
+	use_session( null );
+	$response = http_request( 'POST', '/?action=wpsc_paypal_webhook_event&mode=sandbox', json_encode( $event ), $headers );
+	use_session( $session );
+	return $response;
+}
+
+/** A PayPal capture as the PAYMENT.CAPTURE.* webhook events have it. */
+function capture_resource( $capture_id, $status, $value = '9.99', $currency = 'USD' ) {
+	return array(
+		'id'     => $capture_id,
+		'status' => $status,
+		'amount' => array(
+			'currency_code' => $currency,
+			'value'         => $value,
+		),
+	);
+}
+
+/** The PayPal checkout payments that the plugin passed to add-ons (see mu-plugin-e2e-fakes.php): a list of txn_id and status. */
+function ppcp_processed() {
+	$processed = get_site_option_value( 'wpsc_e2e_ppcp_processed_ipn' );
+	return is_array( $processed ) ? $processed : array();
 }
 
 /** Opens the cart page and submits one of its forms (with $field, and $value when given), with these field changes. */
@@ -1103,6 +1235,8 @@ if ( null !== $button ) {
 	check( 'The order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_email_address' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
 	check( 'The buyer and the seller get their emails', null !== find_email( 'ppcp-buyer@example.com', 'Thank you for the purchase' ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ), json_encode( emails() ) );
 	check( 'The cart ID cookie is removed after the payment', null === cookie_value( 'simple_cart_id' ) );
+	$paid_order      = $order;
+	$paid_capture_id = $capture_id;
 
 	$emails_after_payment = count( emails() );
 	$response             = ppcp_capture_order( $button, $paypal_order_2 );
@@ -1131,7 +1265,12 @@ if ( null !== $button ) {
 	$order = $cart['cart_cpt_id'];
 	check( 'The order is saved as pending and published in the orders list', 'Pending' === $cart['order_status'] && 'publish' === $cart['post_status'], $cart['order_status'] . ' / ' . $cart['post_status'] );
 	check( 'The pending order has the PayPal capture ID, the total, the buyer and the gateway', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && '9.99' === post_meta( $order, 'wpsc_total_amount' ) && 'ppcp-buyer@example.com' === post_meta( $order, 'wpsc_email_address' ) && 'paypal_ppcp' === post_meta( $order, 'wpsc_payment_gateway' ), post_meta( $order, 'wpsc_txn_id' ) . ' / ' . post_meta( $order, 'wpsc_total_amount' ) . ' / ' . post_meta( $order, 'wpsc_payment_gateway' ) );
-	check( 'No emails are sent for the pending order (the buyer email has the download link)', 0 === count( emails() ), json_encode( emails() ) );
+	$pending_email = find_email( 'notify@example.com', 'Pending PayPal payment for order #' . $order );
+	check(
+		'The seller gets an email about the pending payment; the buyer gets no email (the purchase email has the download link)',
+		1 === count( emails() ) && null !== $pending_email && false !== strpos( $pending_email['message'], $capture_id ) && false === strpos( $pending_email['message'], 'e2e-ebook.pdf' ),
+		json_encode( emails() )
+	);
 	check( 'The cart ID cookie is removed', null === cookie_value( 'simple_cart_id' ) );
 	$thank_you = http_request( 'GET', $ids['return_url'] . ( false === strpos( $ids['return_url'], '?' ) ? '?' : '&' ) . 'cart_id=' . rawurlencode( $cart_id ) . '&_wpnonce=' . rawurlencode( $button['thank_you_nonce'] ) );
 	check(
@@ -1147,7 +1286,233 @@ if ( null !== $button ) {
 		is_array( $response['json'] ) && false === $response['json']['success'] && false !== strpos( (string) $response['json']['err_msg'], 'already placed' ) && 'CREATED' === paypal_order_status( $paypal_order_2 ),
 		response_text( $response ) . ' PayPal order status: ' . paypal_order_status( $paypal_order_2 )
 	);
-	check( '... and the pending order doesn\'t change', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Pending' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ) );
+	check( '... and the pending order doesn\'t change', $capture_id === post_meta( $order, 'wpsc_txn_id' ) && 'Pending' === get_cart( $cart_id )['order_status'] && 1 === count( emails() ) );
+	$pending_order      = $order;
+	$pending_cart_id    = $cart_id;
+	$pending_capture_id = $capture_id;
+}
+delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+
+/*
+ * The PayPal webhook. PayPal sends a webhook only the event types it was created with, so after a plugin update the admin's dashboard
+ * (admin_init) updates the event types of the site's webhook, or creates the webhook if the site has none. Then PayPal completes
+ * or denies a capture that it held as PENDING: the PAYMENT.CAPTURE.COMPLETED or DENIED webhook event updates the pending order.
+ */
+section( 'PayPal checkout webhook (PPCP)' );
+//A webhook created by an older version, without the PAYMENT.CAPTURE.COMPLETED and DENIED events.
+$old_event_types = array();
+foreach ( array( 'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.REFUNDED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED' ) as $type ) {
+	$old_event_types[] = array( 'name' => $type );
+}
+$api_state                                  = paypal_api_state();
+$api_state['webhooks']['E2EWEBHOOK-OLD']    = array(
+	'id'          => 'E2EWEBHOOK-OLD',
+	'app'         => 'e2e-client-id',
+	'url'         => paypal_webhook_url(),
+	'event_types' => $old_event_types,
+);
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+set_site_option_value( 'wpsc_paypal_webhook_id_sandbox', 'E2EWEBHOOK-OLD' );
+delete_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+$requests_before = count( paypal_api_state()['requests'] );
+$response = open_admin_settings_page();
+check( 'The admin is logged in and opens the plugin\'s settings page', 200 === $response['status'], response_text( $response ) );
+$webhook_types = array_column( paypal_api_state()['webhooks']['E2EWEBHOOK-OLD']['event_types'], 'name' );
+check(
+	'The dashboard updates the event types of the site\'s existing webhook (PATCH), with the PAYMENT.CAPTURE.COMPLETED and DENIED events',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && in_array( 'PAYMENT.CAPTURE.COMPLETED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.DENIED', $webhook_types, true ) && in_array( 'PAYMENT.CAPTURE.REFUNDED', $webhook_types, true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( $webhook_types )
+);
+check( '... and doesn\'t create another webhook', 1 === count( paypal_api_state()['webhooks'] ) && 'E2EWEBHOOK-OLD' === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( 'The next dashboard pages don\'t call PayPal again', array() === paypal_api_requests( $requests_before ), json_encode( paypal_api_requests( $requests_before ) ) );
+
+//The site moved to another domain: its webhook in PayPal (and the last check) has the old URL.
+$api_state = paypal_api_state();
+$api_state['webhooks']['E2EWEBHOOK-OLD']['url'] = 'https://old-domain.example/?action=wpsc_paypal_webhook_event&mode=sandbox';
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+$webhook_check        = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+$webhook_check['url'] = 'https://old-domain.example/?action=wpsc_paypal_webhook_event&mode=sandbox';
+set_site_option_value( 'wpsc_paypal_webhook_check_sandbox', $webhook_check );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check(
+	'After a domain change, the dashboard updates the URL of the site\'s webhook to the new webhook URL (PATCH)',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && paypal_webhook_url() === paypal_api_state()['webhooks']['E2EWEBHOOK-OLD']['url'] && 1 === count( paypal_api_state()['webhooks'] ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+
+//The webhook was deleted in the PayPal account, and a plugin update changes the event types.
+$api_state = paypal_api_state();
+unset( $api_state['webhooks']['E2EWEBHOOK-OLD'] );
+set_site_option_value( 'wpsc_e2e_paypal_api', $api_state );
+$webhook_check                = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+$webhook_check['event_types'] = 'PAYMENT.SALE.COMPLETED';
+set_site_option_value( 'wpsc_paypal_webhook_check_sandbox', $webhook_check );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+check(
+	'When the webhook no longer exists in PayPal (the PATCH answers 404), the dashboard creates a new one for the sandbox webhook URL, with the current event types',
+	in_array( 'PATCH /v1/notifications/webhooks/E2EWEBHOOK-OLD', paypal_api_requests( $requests_before ), true ) && in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true )
+		&& null !== $webhook && 'E2EWEBHOOK-OLD' !== $webhook_id && 'e2e-client-id' === $webhook['app'] && paypal_webhook_url() === $webhook['url'] && in_array( 'PAYMENT.CAPTURE.COMPLETED', array_column( $webhook['event_types'], 'name' ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( '... and it isn\'t tried again on the next dashboard pages (no retry of the deleted ID)', array() === paypal_api_requests( $requests_before ) && false === get_site_option_value( '_transient_wpsc_paypal_webhook_update_retry_sandbox' ), json_encode( paypal_api_requests( $requests_before ) ) );
+$first_account_webhook_id = $webhook_id;
+
+//Another PayPal account is connected (new API credentials): the saved webhook belongs to the app of the first account.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id-2';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret-2';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+check(
+	'After the API credentials change, the dashboard creates a webhook in the new PayPal account for the sandbox webhook URL, with the current event types',
+	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && null !== $webhook && $first_account_webhook_id !== $webhook_id && 'e2e-client-id-2' === $webhook['app']
+		&& paypal_webhook_url() === $webhook['url'] && in_array( 'PAYMENT.CAPTURE.COMPLETED', array_column( $webhook['event_types'], 'name' ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+check( '... and doesn\'t use the webhook of the previous account', ! in_array( 'PATCH /v1/notifications/webhooks/' . $first_account_webhook_id, paypal_api_requests( $requests_before ), true ), json_encode( paypal_api_requests( $requests_before ) ) );
+$second_account_webhook_id = $webhook_id;
+$requests_before           = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check( '... and the next dashboard pages don\'t call PayPal again', array() === paypal_api_requests( $requests_before ), json_encode( paypal_api_requests( $requests_before ) ) );
+
+//The first account is connected again. Its app already has a webhook for the site's URL, and PayPal doesn't create a second one.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+check(
+	'When the first account is connected again, the dashboard uses the webhook its app already has for the site\'s URL',
+	$first_account_webhook_id === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) && ! in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true )
+		&& in_array( 'GET /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && 2 === count( paypal_api_state()['webhooks'] ) && false === get_site_option_value( '_transient_wpsc_paypal_webhook_update_retry_sandbox' ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+
+/*
+ * The webhook requests use an access token instead of the client ID and secret once the PayPal account is connected (the onboarding is
+ * "completed"). The token is cached for 8 hours: after a credentials change, the cached token still belongs to the previous account.
+ */
+$ppcp_settings['paypal-ppcp-onboarding-sandbox'] = 'completed';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+cache_paypal_access_token( 'e2e-client-id' );
+$response = save_ppcp_api_credentials_form( array( 'paypal-sandbox-client-id' => 'e2e-client-id-3', 'paypal-sandbox-secret-key' => 'e2e-secret-3' ) );
+$ppcp_settings = get_site_option_value( 'wpsc_paypal_ppcp_settings' );
+check(
+	'Saving new API credentials in the "API Credentials" form deletes the cached access token of the previous credentials',
+	is_admin_page_loaded( $response ) && 'e2e-client-id-3' === $ppcp_settings['paypal-sandbox-client-id'] && false === get_site_option_value( '_transient_wpsc-ppcp-bearer-cache-key' ),
+	response_text( $response ) . ' ' . json_encode( get_site_option_value( '_transient_wpsc-ppcp-bearer-cache-key' ) )
+);
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$webhook_id = get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' );
+$webhook    = paypal_webhook( $webhook_id );
+$check      = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+check(
+	'... and the dashboard then creates the webhook in the new PayPal account (with a token of the new credentials)',
+	in_array( 'POST /v1/notifications/webhooks', paypal_api_requests( $requests_before ), true ) && null !== $webhook && 'e2e-client-id-3' === $webhook['app'] && is_array( $check ) && 'e2e-client-id-3' === $check['client_id'],
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . json_encode( paypal_api_state()['webhooks'] )
+);
+
+//The credentials change without the form (for example, the settings are imported), and a token of the previous credentials is cached.
+$ppcp_settings['paypal-sandbox-client-id']  = 'e2e-client-id-2';
+$ppcp_settings['paypal-sandbox-secret-key'] = 'e2e-secret-2';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+cache_paypal_access_token( 'e2e-client-id-3' );
+$requests_before = count( paypal_api_state()['requests'] );
+open_admin_settings_page();
+$check = get_site_option_value( 'wpsc_paypal_webhook_check_sandbox' );
+check(
+	'When the client ID changed and a token of the previous credentials is cached, the dashboard uses a new token: the webhook of the new account is used, not one of the previous account',
+	$second_account_webhook_id === get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' ) && 'e2e-client-id-2' === paypal_api_state()['webhooks'][ $second_account_webhook_id ]['app'] && is_array( $check ) && 'e2e-client-id-2' === $check['client_id']
+		&& in_array( 'POST /v1/oauth2/token', paypal_api_requests( $requests_before ), true ),
+	json_encode( paypal_api_requests( $requests_before ) ) . ' ' . get_site_option_value( 'wpsc_paypal_webhook_id_sandbox' )
+);
+unset( $ppcp_settings['paypal-ppcp-onboarding-sandbox'] );
+
+/*
+ * The webhook check runs on every admin page when the PayPal checkout is enabled. Without the API credentials of the current mode (the
+ * account was disconnected, or only the other mode has credentials), the admin pages load normally and the webhooks aren't checked.
+ */
+$saved_credentials = $ppcp_settings;
+$ppcp_settings['paypal-sandbox-client-id']  = '';
+$ppcp_settings['paypal-sandbox-secret-key'] = '';
+$ppcp_settings['paypal-live-client-id']     = 'e2e-live-client-id';
+$ppcp_settings['paypal-live-secret-key']    = 'e2e-live-secret';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$requests_before = count( paypal_api_state()['requests'] );
+$response        = open_admin_settings_page();
+$plugins_page    = admin_request( 'GET', '/wp-admin/plugins.php' );
+check(
+	'PayPal checkout enabled in sandbox mode with API credentials only for live mode: the dashboard pages load normally (no "credentials are not set" page)',
+	is_admin_page_loaded( $response ) && is_admin_page_loaded( $plugins_page ) && array() === paypal_api_requests( $requests_before ),
+	response_text( $response ) . ' | ' . response_text( $plugins_page ) . ' ' . json_encode( paypal_api_requests( $requests_before ) )
+);
+$ppcp_settings['paypal-live-client-id']  = '';
+$ppcp_settings['paypal-live-secret-key'] = '';
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+$response     = admin_request( 'GET', '/wp-admin/admin.php?page=wpsc-menu-main&action=ppcp-settings' );
+$plugins_page = admin_request( 'GET', '/wp-admin/plugins.php' );
+check(
+	'PayPal checkout enabled without any API credentials (the account was disconnected): the dashboard pages, the PayPal settings page included, load normally',
+	is_admin_page_loaded( $response ) && is_admin_page_loaded( $plugins_page ),
+	response_text( $response ) . ' | ' . response_text( $plugins_page )
+);
+$ppcp_settings = $saved_credentials;
+set_site_option_value( 'wpsc_paypal_ppcp_settings', $ppcp_settings );
+
+if ( isset( $pending_order ) ) {
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ), 'forged' );
+	check( 'A PAYMENT.CAPTURE.COMPLETED event that fails the signature verification doesn\'t change the pending order', 'Pending' === get_cart( $pending_cart_id )['order_status'] && 0 === count( emails() ) && 0 === count( ppcp_processed() ) );
+
+	$response = send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ) );
+	$cart     = get_cart( $pending_cart_id );
+	check( 'PAYMENT.CAPTURE.COMPLETED for the pending capture marks the order as paid', 200 === $response['status'] && 'Paid' === $cart['order_status'] && 'publish' === $cart['post_status'] && $pending_capture_id === post_meta( $pending_order, 'wpsc_txn_id' ), response_text( $response ) . ' ' . $cart['order_status'] );
+	$buyer_email = find_email( 'ppcp-buyer@example.com', 'Thank you for the purchase' );
+	check(
+		'... the buyer gets the purchase email with the download link, and the seller the sale notification',
+		null !== $buyer_email && false !== strpos( $buyer_email['message'], 'e2e-ebook.pdf' ) && false !== strpos( $buyer_email['message'], $pending_capture_id ) && null !== find_email( 'notify@example.com', 'Notification of product sale' ) && 2 === count( emails() ),
+		json_encode( emails() )
+	);
+	$processed = ppcp_processed();
+	check( '... and the payment is passed to add-ons (the PayPal checkout payment hook), as completed', 1 === count( $processed ) && $pending_capture_id === $processed[0]['txn_id'] && 'Completed' === $processed[0]['status'], json_encode( $processed ) );
+
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $pending_capture_id, 'COMPLETED' ) );
+	check( 'The same event sent again doesn\'t send the emails again or call the hook again', 2 === count( emails() ) && 1 === count( ppcp_processed() ) && 'Paid' === get_cart( $pending_cart_id )['order_status'], json_encode( emails() ) );
+}
+
+if ( isset( $paid_order ) ) {
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $paid_capture_id, 'COMPLETED' ) );
+	check( 'PAYMENT.CAPTURE.COMPLETED for an order that was paid at checkout changes nothing (no emails, no hook)', 'Paid' === post_meta( $paid_order, 'wpsc_order_status' ) && 0 === count( emails() ) && 0 === count( ppcp_processed() ), json_encode( emails() ) );
+}
+
+//A pending capture that PayPal denies.
+new_session();
+add_to_cart( 'E2E Ebook' );
+$cart_id = cookie_value( 'simple_cart_id' );
+$button  = ppcp_button();
+if ( null !== $button ) {
+	set_site_option_value( 'wpsc_e2e_paypal_capture_status', 'PENDING' );
+	$response   = ppcp_capture_order( $button, ppcp_create_order( $button ) );
+	$capture_id = is_array( $response['json'] ) && isset( $response['json']['capture_id'] ) ? $response['json']['capture_id'] : '';
+	delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
+	check( 'Another PENDING capture is saved as a pending order', '' !== $capture_id && 'Pending' === get_cart( $cart_id )['order_status'], response_text( $response ) );
+	reset_fakes();
+	send_paypal_webhook( 'PAYMENT.CAPTURE.DENIED', capture_resource( $capture_id, 'DECLINED' ) );
+	check( 'PAYMENT.CAPTURE.DENIED for the pending capture marks the order as Denied, without emails or the payment hook', 'Denied' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ) && 0 === count( ppcp_processed() ), get_cart( $cart_id )['order_status'] . ' ' . json_encode( emails() ) );
+	send_paypal_webhook( 'PAYMENT.CAPTURE.COMPLETED', capture_resource( $capture_id, 'COMPLETED' ) );
+	check( '... and a later PAYMENT.CAPTURE.COMPLETED for it changes nothing', 'Denied' === get_cart( $cart_id )['order_status'] && 0 === count( emails() ), json_encode( emails() ) );
 }
 delete_site_option_value( 'wpsc_e2e_paypal_capture_status' );
 $ppcp_settings['ppcp_checkout_enable'] = '';

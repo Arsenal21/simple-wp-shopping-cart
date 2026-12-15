@@ -216,16 +216,77 @@ class PayPal_Utility_IPN_Related {
 	/**
 	 * Saves the order of a capture that is PENDING: PayPal took the payment but holds it (for example for a review, or a
 	 * currency the merchant account doesn't accept automatically). The order is saved as "Pending" with the PayPal capture ID,
-	 * so it isn't lost and its cart can't be paid again. No emails are sent and the payment hooks don't run: the order isn't paid yet.
+	 * so it isn't lost and its cart can't be paid again. The buyer gets no email and the payment hooks don't run: the order isn't paid yet.
+	 * The seller gets an email about the pending payment. The PAYMENT.CAPTURE.COMPLETED or DENIED webhook event updates the order later.
 	 */
 	public static function save_pending_capture_order( $ipn_data ){
 		\WPSC_Post_Payment_Related::add_additional_data_to_ipn_data( $ipn_data );
 
 		\WPSC_Post_Payment_Related::save_txn_record( $ipn_data, 'Pending' );
 
+		//Keep the IPN data of the order: the webhook event completes the order with it (see handle_pending_capture_webhook_event()).
+		//The webhook request has no cart session to read it from (for example the store pickup choice).
+		update_post_meta( $ipn_data['post_id'], 'wpsc_ppcp_pending_ipn_data', wp_slash( $ipn_data ) );
+
+		\WPSC_Post_Payment_Related::send_pending_payment_seller_email( $ipn_data );
+
 		\WPSC_Post_Payment_Related::do_cleanup_after_txn( $ipn_data );
 
 		return true;
+	}
+
+	/**
+	 * Handles the PAYMENT.CAPTURE.COMPLETED and PAYMENT.CAPTURE.DENIED webhook events (already verified) for an order that was saved
+	 * as pending (see save_pending_capture_order()). Completed: the order is marked as paid, and the emails and the payment hooks run,
+	 * as for a payment that completes at checkout. Denied: the order is marked as "Denied".
+	 * Any other capture (an order that was paid at checkout, or a payment that isn't from this site) is ignored, and so is a repeated event.
+	 *
+	 * @param array  $event  The webhook event.
+	 * @param string $result 'completed' or 'denied'.
+	 */
+	public static function handle_pending_capture_webhook_event( $event, $result ){
+		$capture_id = isset( $event['resource']['id'] ) ? (string) $event['resource']['id'] : '';
+		$order_ids  = wpsc_get_order_ids_by_txn_id( $capture_id );
+		if ( empty( $order_ids ) ) {
+			PayPal_Utility_Functions::log( 'No order has the PayPal capture ID of this webhook event: ' . $capture_id . '. Nothing to do.', true );
+			return;
+		}
+		$order_id = $order_ids[0];
+
+		//The IPN data saved with the pending order.
+		$ipn_data = get_post_meta( $order_id, 'wpsc_ppcp_pending_ipn_data', true );
+		if ( ! is_array( $ipn_data ) ) {
+			PayPal_Utility_Functions::log( 'The order ' . $order_id . ' of PayPal capture ID ' . $capture_id . ' is not a pending PayPal capture order. Nothing to do.', true );
+			return;
+		}
+		if ( self::is_txn_already_processed( $ipn_data ) ) {
+			//The order isn't pending anymore (for example the admin marked it as paid).
+			return;
+		}
+		//Only one request handles the event (PayPal can send it again, even at the same time): the one that removes the saved IPN data.
+		if ( ! delete_post_meta( $order_id, 'wpsc_ppcp_pending_ipn_data' ) ) {
+			return;
+		}
+
+		if ( 'completed' !== $result ) {
+			update_post_meta( $order_id, 'wpsc_order_status', 'Denied' );
+			PayPal_Utility_Functions::log( 'PayPal denied the pending capture ' . $capture_id . '. The order ' . $order_id . ' is marked as Denied.', true );
+			return;
+		}
+
+		PayPal_Utility_Functions::log( 'PayPal completed the pending capture ' . $capture_id . '. Marking the order ' . $order_id . ' as paid.', true );
+		$ipn_data['status'] = 'Completed';
+		$ipn_data['payment_status'] = 'Completed';
+
+		\WPSC_Post_Payment_Related::save_txn_record( $ipn_data );
+
+		\WPSC_Post_Payment_Related::send_notification_email( $ipn_data );
+
+		\WPSC_Post_Payment_Related::affiliate_plugin_integration( $ipn_data );
+
+		//The same hooks as for a payment that completes at checkout.
+		do_action( PayPal_Utility_Functions::hook('paypal_checkout_ipn_processed'), $ipn_data );
+		do_action( PayPal_Utility_Functions::hook('payment_ipn_processed'), $ipn_data );
 	}
 
 	public static function is_txn_already_processed( $ipn_data ){
@@ -238,8 +299,8 @@ class PayPal_Utility_IPN_Related {
 		 * 
 		 * FIXME: This need to be changed/modified.
 		 */
-		//Need to retrieve the shopping cart's order id (for the cusotm post type 'wpsc_cart_orders').
-		$order_id = isset($ipn_data['order_id']) ? $ipn_data['order_id'] : '';
+		//Need to retrieve the shopping cart's order id (for the cusotm post type 'wpsc_cart_orders'). It is the post_id of the PayPal checkout's IPN data.
+		$order_id = isset($ipn_data['order_id']) ? $ipn_data['order_id'] : ( isset($ipn_data['post_id']) ? $ipn_data['post_id'] : '' );
 		$processed = wpsc_is_txn_already_processed($order_id, $ipn_data);
 		if ($processed) {
 			// And if we have already processed it, do nothing and return true

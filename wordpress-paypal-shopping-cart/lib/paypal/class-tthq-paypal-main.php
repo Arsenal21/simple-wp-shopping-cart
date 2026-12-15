@@ -91,6 +91,9 @@ class PayPal_Main {
 			new PayPal_Webhook_Event_Handler();
 		}
 
+		//Create the site's webhooks, or update their event types after a plugin update (in the admin, see the function).
+		add_action( 'admin_init', array( PayPal_Utility_Functions::class, 'check_and_update_webhooks_for_this_site' ) );
+
 
 		//Initialize the PayPal Ajax Create and Capture Order Class so it can handle the ajax request(s).
 		new PayPal_Button_Ajax_Hander();

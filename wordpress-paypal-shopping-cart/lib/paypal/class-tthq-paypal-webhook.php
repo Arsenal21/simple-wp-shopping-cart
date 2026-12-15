@@ -89,19 +89,21 @@ class PayPal_Webhook {
 	 */
 	public function set_id( $id ) {
 		PayPal_Utility_Functions::update_option( 'paypal_webhook_id_' . $this->mode, $id );
+		$this->id = $id;
 	}
 
 	/**
 	 * Retrieves the webhook listener URL
 	 *
+	 * @param string|null $mode The mode (`production` or `sandbox`); the webhook's mode by default.
 	 * @return string
 	 */
-	public function get_url() {
+	public function get_url( $mode = null ) {
 		//Example Webhook URL - https://www.example.com/?action=<prefix>_paypal_webhook_event&mode=production
 		$webhook_url = add_query_arg(
 			array(
 				'action' => PayPal_Main::$paypal_webhook_event_query_arg,
-				'mode'   => $this->mode,
+				'mode'   => null === $mode ? $this->mode : $mode,
 			),
 			get_home_url( null, '/', 'https' )
 		);
@@ -180,6 +182,183 @@ class PayPal_Webhook {
 			}
 			return $response;
 		}
+	}
+
+	/**
+	 * Replaces the URL and the event types of the existing webhook with the current ones (see get_url() and get_event_types()) via PayPal API.
+	 * It will update the webhook based on the mode and credentials set in the $this->paypal_req_api object.
+	 * On an error, the WP_Error data has the HTTP status code (`http_code`), 404 when the webhook doesn't exist (for this PayPal app).
+	 *
+	 * @see https://developer.paypal.com/docs/api/webhooks/v1/#webhooks_update
+	 */
+	public function update_url_and_event_types() {
+		$types = array();
+		foreach ( self::get_event_types() as $type ) {
+			$types[] = array( 'name' => $type );
+		}
+
+		$params = array(
+			array(
+				'op'    => 'replace',
+				'path'  => '/url',
+				'value' => $this->get_url(),
+			),
+			array(
+				'op'    => 'replace',
+				'path'  => '/event_types',
+				'value' => $types,
+			),
+		);
+
+		$endpoint = '/v1/notifications/webhooks/' . $this->get_id();
+
+		$response = $this->paypal_req_api->patch( $endpoint, $params );
+		if ( $response !== false ) {
+			//Response is a success!
+			return $response;
+		} else {
+			//Error response. Convert to WP_Error object so it can be handled easily by the caller
+			$last_error = $this->paypal_req_api->get_last_error();
+			$data       = array( 'http_code' => isset( $last_error['http_code'] ) ? (int) $last_error['http_code'] : 0 );
+			$response   = new \WP_Error();
+			if ( isset( $last_error['error_code'] ) && isset( $last_error['error_message'] ) ) {
+				$response->add( $last_error['error_code'], $last_error['error_message'], $data );
+			} else {
+				$response->add( 'UNKNOWN_ERROR', 'Unknown error occurred while updating the webhook.', $data );
+			}
+			return $response;
+		}
+	}
+
+	/**
+	 * Finds the webhook of the PayPal app (the API credentials set in the $this->paypal_req_api object) for this site's webhook URL.
+	 * PayPal doesn't let an app create a second webhook for the same URL, so a webhook that the app already has (for example, the
+	 * site used this PayPal account before) is used again.
+	 *
+	 * @see https://developer.paypal.com/docs/api/webhooks/v1/#webhooks_list
+	 *
+	 * @return string The webhook ID, or an empty string.
+	 */
+	public function find_id_by_url() {
+		$response = $this->paypal_req_api->get( '/v1/notifications/webhooks', array() );
+		if ( $response === false || empty( $response->webhooks ) || ! is_array( $response->webhooks ) ) {
+			return '';
+		}
+		$url = $this->get_url();
+		foreach ( $response->webhooks as $webhook ) {
+			if ( isset( $webhook->id, $webhook->url ) && $webhook->url === $url ) {
+				return (string) $webhook->id;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Makes sure that the webhook of the given mode exists in the PayPal account of the current API credentials, for the site's current
+	 * webhook URL, and receives the current event types (see get_event_types()), so the site gets new event types after a plugin update
+	 * without the webhook being recreated by hand:
+	 * - the saved webhook gets the current URL and event types (PATCH); if it no longer exists in PayPal, a new one is created;
+	 * - when the API credentials (the client ID) changed, the saved webhook belongs to the previous PayPal app, so it isn't used: the
+	 *   app's own webhook for the site's URL is used, or a new one is created.
+	 * What it was done for (the client ID, the webhook URL and the event types) is saved, so PayPal is called again only when one of them
+	 * changes. After a failure it tries again a day later, or at once when one of them changes (it runs in the admin, see
+	 * check_and_update_webhooks_for_this_site()).
+	 *
+	 * @param string $mode The mode (`production` or `sandbox`).
+	 */
+	public function check_and_update_webhook_for_mode( $mode ) {
+		if ( 'sandbox' === $mode ) {
+			$client_id = $this->sandbox_client_id;
+			$secret    = $this->sandbox_secret;
+		} else {
+			$mode      = 'production';
+			$client_id = $this->live_client_id;
+			$secret    = $this->live_secret;
+		}
+		if ( empty( $client_id ) || empty( $secret ) ) {
+			//No API credentials for this mode.
+			return;
+		}
+
+		$check = array(
+			'client_id'   => (string) $client_id,
+			'url'         => $this->get_url( $mode ),
+			'event_types' => implode( ',', self::get_event_types() ),
+		);
+		$check_option = 'paypal_webhook_check_' . $mode;
+		$saved_check  = PayPal_Utility_Functions::get_option( $check_option );
+		if ( PayPal_Utility_Functions::get_option( 'paypal_webhook_id_' . $mode ) && $saved_check === $check ) {
+			//Already done for the current credentials, URL and event types.
+			return;
+		}
+		$retry_transient = PayPal_Utility_Functions::auto_prefix( 'paypal_webhook_update_retry_' . $mode, '_' );
+		if ( get_transient( $retry_transient ) === md5( serialize( $check ) ) ) {
+			//It failed less than a day ago, for the same credentials, URL and event types.
+			return;
+		}
+
+		if ( ! is_array( $saved_check ) || ! isset( $saved_check['client_id'] ) || $saved_check['client_id'] !== $check['client_id'] ) {
+			//Not checked yet for these API credentials. The cached access token (kept for 8 hours) may still be one of the previous
+			//credentials, and the requests would then go to the previous PayPal account: a new token is created.
+			PayPal_Bearer::delete_cached_token();
+		}
+		$this->set_mode_and_api_creds_for_webhook( $mode, $client_id, $secret );
+
+		if ( $this->get_id() && is_array( $saved_check ) && isset( $saved_check['client_id'] ) && $saved_check['client_id'] !== $check['client_id'] ) {
+			//The API credentials changed (for example, another PayPal account was connected). The saved webhook belongs to the previous PayPal app.
+			PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode: the API credentials changed, the webhook of the previous credentials (' . $this->get_id() . ') is no longer used.', true );
+			$this->forget_id();
+		}
+
+		$success = false;
+		$msg     = '';
+		if ( $this->get_id() ) {
+			$response = $this->update_url_and_event_types();
+			if ( ! is_wp_error( $response ) ) {
+				$success = true;
+				$msg     = 'The webhook URL and event types have been updated.';
+			} else {
+				$error_data = $response->get_error_data();
+				if ( isset( $error_data['http_code'] ) && 404 === $error_data['http_code'] ) {
+					//The webhook no longer exists in PayPal (for example, it was deleted in the PayPal account). A new one is created below.
+					PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode: the webhook ' . $this->get_id() . ' no longer exists in PayPal, a new one will be created.', true );
+					$this->forget_id();
+				} else {
+					$msg = $response->get_error_message();
+				}
+			}
+		}
+		if ( ! $success && ! $this->get_id() ) {
+			$existing_id = $this->find_id_by_url();
+			if ( '' !== $existing_id ) {
+				//The PayPal app already has a webhook for the site's URL.
+				$this->set_id( $existing_id );
+				$response = $this->update_url_and_event_types();
+				$success  = ! is_wp_error( $response );
+				$msg      = $success ? 'The existing webhook ' . $existing_id . ' of the PayPal app for the site\'s webhook URL is used, its event types have been updated.' : $response->get_error_message();
+			} else {
+				$ret     = $this->check_and_create_webhook();
+				$success = isset( $ret['status'] ) && 'yes' === $ret['status'];
+				$msg     = isset( $ret['msg'] ) ? $ret['msg'] : '';
+			}
+		}
+
+		if ( $success ) {
+			PayPal_Utility_Functions::update_option( $check_option, $check );
+			delete_transient( $retry_transient );
+			PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode: ' . $msg, true );
+		} else {
+			set_transient( $retry_transient, md5( serialize( $check ) ), DAY_IN_SECONDS );
+			PayPal_Utility_Functions::log( 'Webhook check for ' . $mode . ' mode failed (it will be tried again in a day). Error: ' . $msg, false );
+		}
+	}
+
+	/**
+	 * Forgets the saved webhook ID of the current mode (the webhook itself isn't deleted in PayPal).
+	 */
+	protected function forget_id() {
+		PayPal_Utility_Functions::delete_option( 'paypal_webhook_id_' . $this->mode );
+		$this->id = '';
 	}
 
 	/**
@@ -278,6 +457,8 @@ class PayPal_Webhook {
 			'PAYMENT.SALE.COMPLETED',              // A payment is made on a subscription.
 			'PAYMENT.SALE.REFUNDED',               // A merchant refunds a sale.
 			'PAYMENT.SALE.REVERSED',               // A payment is reversed on a subscription.
+			'PAYMENT.CAPTURE.COMPLETED',           // A payment capture completes (also one that PayPal held as PENDING).
+			'PAYMENT.CAPTURE.DENIED',              // A payment capture that PayPal held as PENDING is denied.
 			'PAYMENT.CAPTURE.REFUNDED',            // A merchant refunds a payment capture.
 			'PAYMENT.CAPTURE.REVERSED',            // A payment capture is reversed.
 			'BILLING.SUBSCRIPTION.CREATED',        // A subscription is created.

@@ -220,6 +220,32 @@ class PayPal_Utility_Functions{
 		$pp_webhook->check_and_create_webhooks_for_both_modes();    
 	}
 
+    /**
+     * Makes sure that the site's webhooks (live and sandbox) exist and receive the event types the plugin handles, when the PayPal
+     * checkout is enabled (see PayPal_Webhook::check_and_update_webhook_for_mode()). PayPal is called only when the event types changed,
+     * for example after a plugin update, or when the webhook isn't created yet. Runs on admin_init for an admin; not for AJAX requests
+     * (admin_init also runs for the front-end AJAX requests of the buyers).
+     */
+	public static function check_and_update_webhooks_for_this_site() {
+		if ( wp_doing_ajax() || ! current_user_can( WP_CART_MANAGEMENT_PERMISSION ) ) {
+			return;
+		}
+		$settings = PayPal_PPCP_Config::get_instance();
+		if ( empty( $settings->get_value( 'ppcp_checkout_enable' ) ) ) {
+			return;
+		}
+		//The PayPal_Webhook object needs the API credentials of the current mode: without them its constructor stops the page with wp_die()
+		//(on every admin page, including the one to connect the account again). Without them, for example after the PayPal account was
+		//disconnected, the webhooks aren't checked.
+		$credentials_prefix = empty( $settings->get_value( 'enable-sandbox-testing' ) ) ? 'paypal-live-' : 'paypal-sandbox-';
+		if ( empty( $settings->get_value( $credentials_prefix . 'client-id' ) ) || empty( $settings->get_value( $credentials_prefix . 'secret-key' ) ) ) {
+			return;
+		}
+		$pp_webhook = new PayPal_Webhook();
+		$pp_webhook->check_and_update_webhook_for_mode( 'production' );
+		$pp_webhook->check_and_update_webhook_for_mode( 'sandbox' );
+	}
+
     public static function check_current_mode_and_set_notice_if_webhook_not_set() {
         //Check if the current mode is sandbox or production. Then check if a webhook is set for that mode. 
         //If not, show a notice to the admin user by using the admin_notice hook.

@@ -9,6 +9,10 @@
  * - A fake PayPal REST API for the PayPal checkout (PPCP) buttons: the access token, creating, capturing and getting an order.
  *   Kept in the 'wpsc_e2e_paypal_api' option. The capture status is COMPLETED, or what the runner sets in 'wpsc_e2e_paypal_capture_status'
  *   (PENDING: PayPal took the payment but holds it, for example for a review).
+ *   And the webhooks: creating, listing, getting and updating (PATCH) a webhook, and the webhook signature verification, which answers
+ *   SUCCESS only for the PAYPAL-TRANSMISSION-SIG 'e2e-signed' and a webhook that exists in the fake API. Like in PayPal, a webhook belongs
+ *   to the PayPal app (the client ID) that created it: other apps don't see it (404), and an app can't create two webhooks for one URL.
+ * - Keeps the IPN data that the plugin passes to add-ons after a PayPal checkout (PPCP) payment in the 'wpsc_e2e_ppcp_processed_ipn' option (a list).
  * - A fake Stripe API for the Stripe PHP SDK (Checkout Sessions, PaymentIntents, charges), kept in the 'wpsc_e2e_stripe' option.
  *   The runner "pays" a Checkout Session by changing that option (there is no browser and no Stripe Checkout page).
  * - A shortcode, [wpsc_e2e_marker], that sets the 'wpsc_e2e_marker_ran' option when it runs.
@@ -38,6 +42,19 @@ add_action(
 	}
 );
 
+//The PayPal checkout (PPCP) payments that the plugin passes to add-ons (the 'wpsc_paypal_checkout_ipn_processed' hook), one entry per call.
+add_action(
+	'wpsc_paypal_checkout_ipn_processed',
+	function ( $ipn_data ) {
+		$processed   = get_option( 'wpsc_e2e_ppcp_processed_ipn', array() );
+		$processed[] = array(
+			'txn_id' => isset( $ipn_data['txn_id'] ) ? (string) $ipn_data['txn_id'] : '',
+			'status' => isset( $ipn_data['status'] ) ? (string) $ipn_data['status'] : '',
+		);
+		update_option( 'wpsc_e2e_ppcp_processed_ipn', $processed, false );
+	}
+);
+
 class WPSC_E2E_Gadget {
 	public function __wakeup() {
 		update_option( 'wpsc_e2e_gadget_woken', '1', false );
@@ -48,7 +65,7 @@ add_filter(
 	'pre_http_request',
 	function ( $preempt, $args, $url ) {
 		if ( 0 === strpos( $url, 'https://api-m.sandbox.paypal.com/' ) ) {
-			list( $status, $body ) = wpsc_e2e_paypal_api_handle( isset( $args['method'] ) ? $args['method'] : 'GET', $url, isset( $args['body'] ) ? $args['body'] : '' );
+			list( $status, $body ) = wpsc_e2e_paypal_api_handle( isset( $args['method'] ) ? $args['method'] : 'GET', $url, isset( $args['body'] ) ? $args['body'] : '', isset( $args['headers'] ) ? $args['headers'] : array() );
 			return array(
 				'headers'  => array(),
 				'body'     => wp_json_encode( $body ),
@@ -116,6 +133,7 @@ function wpsc_e2e_paypal_api_state() {
 		$state = array(
 			'next'     => 1,
 			'orders'   => array(),
+			'webhooks' => array(),
 			'requests' => array(),
 		);
 	}
@@ -123,11 +141,27 @@ function wpsc_e2e_paypal_api_state() {
 }
 
 /**
+ * The client ID of the PayPal app that makes a request: from the Basic authorization (client ID and secret), or from the access token,
+ * which the fake API gives as 'e2e-access-token-<client ID>'.
+ */
+function wpsc_e2e_paypal_api_client_id( $headers ) {
+	$authorization = isset( $headers['Authorization'] ) ? (string) $headers['Authorization'] : '';
+	if ( 0 === strpos( $authorization, 'Basic ' ) ) {
+		$pair = (string) base64_decode( substr( $authorization, 6 ) );
+		return false !== strpos( $pair, ':' ) ? strstr( $pair, ':', true ) : $pair;
+	}
+	if ( 0 === strpos( $authorization, 'Bearer e2e-access-token-' ) ) {
+		return substr( $authorization, strlen( 'Bearer e2e-access-token-' ) );
+	}
+	return '';
+}
+
+/**
  * Answers a PayPal REST API request of the plugin.
  *
  * @return array HTTP status code, response body (array).
  */
-function wpsc_e2e_paypal_api_handle( $method, $url, $body ) {
+function wpsc_e2e_paypal_api_handle( $method, $url, $body, $headers = array() ) {
 	$state  = wpsc_e2e_paypal_api_state();
 	$path   = (string) wp_parse_url( $url, PHP_URL_PATH );
 	$method = strtoupper( $method );
@@ -136,7 +170,7 @@ function wpsc_e2e_paypal_api_handle( $method, $url, $body ) {
 	$result = array( 404, array( 'name' => 'RESOURCE_NOT_FOUND', 'message' => 'No such endpoint: ' . $path ) );
 
 	if ( '/v1/oauth2/token' === $path ) {
-		$result = array( 200, array( 'access_token' => 'e2e-access-token', 'token_type' => 'Bearer', 'expires_in' => 32400 ) );
+		$result = array( 200, array( 'access_token' => 'e2e-access-token-' . wpsc_e2e_paypal_api_client_id( $headers ), 'token_type' => 'Bearer', 'expires_in' => 32400 ) );
 	} elseif ( 'POST' === $method && '/v2/checkout/orders' === $path ) {
 		//An order for the amount the plugin asks for.
 		$id = 'E2EORDER' . $state['next']++;
@@ -178,6 +212,62 @@ function wpsc_e2e_paypal_api_handle( $method, $url, $body ) {
 		}
 	} elseif ( 'GET' === $method && preg_match( '#^/v2/checkout/orders/([^/]+)$#', $path, $m ) ) {
 		$result = isset( $state['orders'][ $m[1] ] ) ? array( 200, $state['orders'][ $m[1] ] ) : array( 404, array( 'name' => 'RESOURCE_NOT_FOUND', 'message' => 'No such order: ' . $m[1] ) );
+	} elseif ( 'POST' === $method && '/v1/notifications/verify-webhook-signature' === $path ) {
+		//PayPal checks the signature of the event for the webhook it was sent to.
+		$webhook_id = isset( $params['webhook_id'] ) && is_string( $params['webhook_id'] ) ? $params['webhook_id'] : '';
+		$signed     = isset( $params['transmission_sig'] ) && 'e2e-signed' === $params['transmission_sig'];
+		$exists     = isset( $state['webhooks'][ $webhook_id ] ) && wpsc_e2e_paypal_api_client_id( $headers ) === $state['webhooks'][ $webhook_id ]['app'];
+		$result     = array( 200, array( 'verification_status' => $signed && $exists ? 'SUCCESS' : 'FAILURE' ) );
+	} elseif ( 'POST' === $method && '/v1/notifications/webhooks' === $path ) {
+		$app = wpsc_e2e_paypal_api_client_id( $headers );
+		$url = isset( $params['url'] ) ? $params['url'] : '';
+		foreach ( $state['webhooks'] as $webhook ) {
+			if ( $app === $webhook['app'] && $url === $webhook['url'] ) {
+				$result = array( 400, array( 'name' => 'WEBHOOK_URL_ALREADY_EXISTS', 'message' => 'Webhook URL already exists.' ) );
+				break;
+			}
+		}
+		if ( 404 === $result[0] ) {
+			$id                       = 'E2EWEBHOOK' . $state['next']++;
+			$state['webhooks'][ $id ] = array(
+				'id'          => $id,
+				'app'         => $app,
+				'url'         => $url,
+				'event_types' => isset( $params['event_types'] ) ? $params['event_types'] : array(),
+			);
+			$result = array( 201, $state['webhooks'][ $id ] );
+		}
+	} elseif ( 'GET' === $method && '/v1/notifications/webhooks' === $path ) {
+		//List webhooks: the ones of the app that asks.
+		$app      = wpsc_e2e_paypal_api_client_id( $headers );
+		$webhooks = array();
+		foreach ( $state['webhooks'] as $webhook ) {
+			if ( $app === $webhook['app'] ) {
+				$webhooks[] = $webhook;
+			}
+		}
+		$result = array( 200, array( 'webhooks' => $webhooks ) );
+	} elseif ( preg_match( '#^/v1/notifications/webhooks/([^/]+)$#', $path, $m ) ) {
+		if ( ! isset( $state['webhooks'][ $m[1] ] ) || wpsc_e2e_paypal_api_client_id( $headers ) !== $state['webhooks'][ $m[1] ]['app'] ) {
+			$result = array( 404, array( 'name' => 'INVALID_RESOURCE_ID', 'message' => 'Webhook not found: ' . $m[1] ) );
+		} elseif ( 'GET' === $method ) {
+			$result = array( 200, $state['webhooks'][ $m[1] ] );
+		} elseif ( 'PATCH' === $method ) {
+			//Update webhook: a JSON patch, PayPal supports only "replace" of /url and /event_types.
+			$webhook = $state['webhooks'][ $m[1] ];
+			$result  = array( 200, null );
+			foreach ( is_array( $params ) ? $params : array( null ) as $operation ) {
+				if ( ! is_array( $operation ) || ! isset( $operation['op'], $operation['path'], $operation['value'] ) || 'replace' !== $operation['op'] || ! in_array( $operation['path'], array( '/url', '/event_types' ), true ) ) {
+					$result = array( 400, array( 'name' => 'INVALID_REQUEST', 'message' => 'Invalid JSON patch: ' . wp_json_encode( $params ) ) );
+					break;
+				}
+				$webhook[ ltrim( $operation['path'], '/' ) ] = $operation['value'];
+			}
+			if ( 200 === $result[0] ) {
+				$state['webhooks'][ $m[1] ] = $webhook;
+				$result                     = array( 200, $webhook );
+			}
+		}
 	}
 
 	update_option( 'wpsc_e2e_paypal_api', $state, false );
