@@ -93,6 +93,24 @@ add_filter(
 		);
 		update_option( 'wpsc_e2e_paypal_requests', $requests, false );
 
+		//PayPal can't be reached, or answers with an error page.
+		$verify_sign = isset( $body['verify_sign'] ) ? $body['verify_sign'] : '';
+		if ( 'e2e-connection-error' === $verify_sign ) {
+			return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+		}
+		if ( 'e2e-unexpected-response' === $verify_sign ) {
+			return array(
+				'headers'  => array(),
+				'body'     => '<html><body>Service Unavailable</body></html>',
+				'response' => array(
+					'code'    => 503,
+					'message' => 'Service Unavailable',
+				),
+				'cookies'  => array(),
+				'filename' => null,
+			);
+		}
+
 		return array(
 			'headers'  => array(),
 			'body'     => $verified ? 'VERIFIED' : 'INVALID',

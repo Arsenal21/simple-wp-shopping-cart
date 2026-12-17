@@ -1018,6 +1018,107 @@ check( 'A notification for a cart that doesn\'t exist is ignored (no error)', 20
 send_ipn( $ipn );
 check( 'The correct notification then marks the order paid', 'Paid' === get_cart( $cart_id )['order_status'] && 2 === count( emails() ) );
 
+/** Moves a cart's creation date back by some hours (the cleanup of old carts deletes the carts that are more than 48 hours old). */
+function make_cart_older( $cart_cpt_id, $hours ) {
+	global $prefix;
+	db_write( "UPDATE {$prefix}posts SET post_date = DATE_SUB(post_date, INTERVAL ? HOUR), post_date_gmt = DATE_SUB(post_date_gmt, INTERVAL ? HOUR) WHERE ID = ?", 'iii', array( $hours, $hours, $cart_cpt_id ) );
+}
+
+/*
+ * A payment that PayPal reports as Pending first (an eCheck, a payment under review) and completes days later (fixed after 5.3.8).
+ * Before, another customer's payment in between deleted the cart (the cleanup of carts more than 48 hours old), so the Completed
+ * notification found no order and the payment was lost.
+ */
+section( 'Pending payment completed days later' );
+new_session();
+add_to_cart( 'E2E Ebook' );
+$pending_cart_id = cookie_value( 'simple_cart_id' );
+$pending_ipn     = build_ipn( get_paypal_form( http_request( 'GET', $ids['cart_url'] ) ), 'E2E-TXN-PENDING' );
+reset_fakes();
+$response      = send_ipn( array_merge( $pending_ipn, array( 'payment_status' => 'Pending', 'pending_reason' => 'echeck' ) ) );
+$pending_cart  = get_cart( $pending_cart_id );
+$pending_order = $pending_cart['cart_cpt_id'];
+check( 'The Pending notification is answered with HTTP 200, the order isn\'t paid and no email is sent', 200 === $response['status'] && 'Paid' !== $pending_cart['order_status'] && 'trash' === $pending_cart['post_status'] && 0 === count( emails() ), $pending_cart['order_status'] . ' / ' . $pending_cart['post_status'] . '; ' . response_text( $response ) );
+check( 'The cart is marked as waiting for the payment (not with wpsc_txn_id)', 'E2E-TXN-PENDING' === post_meta( $pending_order, 'wpsc_paypal_pending_txn_id' ) && '' === (string) post_meta( $pending_order, 'wpsc_txn_id' ), post_meta( $pending_order, 'wpsc_paypal_pending_txn_id' ) . ' / ' . post_meta( $pending_order, 'wpsc_txn_id' ) );
+
+//Pending payments that then fail: the mark is removed, so the cart is cleaned up as usual.
+$failed_carts = array();
+foreach ( array( 'Failed', 'Denied', 'Expired', 'Voided' ) as $status ) {
+	new_session();
+	add_to_cart( 'E2E Ebook' );
+	$failed_cart_id = cookie_value( 'simple_cart_id' );
+	$failed_ipn     = build_ipn( get_paypal_form( http_request( 'GET', $ids['cart_url'] ) ), 'E2E-TXN-' . strtoupper( $status ) );
+	send_ipn( array_merge( $failed_ipn, array( 'payment_status' => 'Pending' ) ) );
+	$failed_order = get_cart( $failed_cart_id )['cart_cpt_id'];
+	send_ipn( array_merge( $failed_ipn, array( 'payment_status' => $status ) ) );
+	check( "A {$status} notification after the Pending one removes the mark, the order isn't paid", null === post_meta( $failed_order, 'wpsc_paypal_pending_txn_id' ) && 'Paid' !== get_cart( $failed_cart_id )['order_status'] && 0 === count( emails() ), (string) post_meta( $failed_order, 'wpsc_paypal_pending_txn_id' ) );
+	$failed_carts[ $status ] = array( $failed_cart_id, $failed_order );
+}
+//A cart that was never paid.
+new_session();
+add_to_cart( 'E2E Ebook' );
+$abandoned_cart_id = cookie_value( 'simple_cart_id' );
+
+foreach ( array_merge( array( $pending_order, get_cart( $abandoned_cart_id )['cart_cpt_id'] ), array_column( $failed_carts, 1 ) ) as $cart_cpt_id ) {
+	make_cart_older( $cart_cpt_id, 72 );
+}
+
+//Another customer pays 72 hours later: the cleanup of old carts runs after the payment.
+new_session();
+add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) );
+$other_cart_id = cookie_value( 'simple_cart_id' );
+send_ipn( build_ipn( get_paypal_form( http_request( 'GET', $ids['cart_url'] ) ), 'E2E-TXN-OTHER-CUSTOMER' ) );
+check( 'Another customer\'s payment 72 hours later is recorded', 'Paid' === get_cart( $other_cart_id )['order_status'] );
+$pending_cart = get_cart( $pending_cart_id );
+check( 'The cleanup of old carts keeps the cart with the pending payment', $pending_order === $pending_cart['cart_cpt_id'] && 'trash' === $pending_cart['post_status'] && array( $ebook => '1 x 9.99' ) === cart_summary( $pending_cart ), json_encode( $pending_cart ) );
+check( 'The cleanup deletes the old cart that was never paid', empty( get_cart( $abandoned_cart_id )['cart_cpt_id'] ) );
+foreach ( $failed_carts as $status => $failed_cart ) {
+	check( "The cleanup deletes the old cart whose pending payment is {$status}", empty( get_cart( $failed_cart[0] )['cart_cpt_id'] ) );
+}
+
+//The payment completes.
+reset_fakes();
+$response     = send_ipn( $pending_ipn );
+$pending_cart = get_cart( $pending_cart_id );
+check( 'The Completed notification days later marks the order paid', 200 === $response['status'] && 'Paid' === $pending_cart['order_status'] && 'publish' === $pending_cart['post_status'], $pending_cart['order_status'] . ' / ' . $pending_cart['post_status'] . '; ' . response_text( $response ) );
+check( 'The order has the transaction ID, the mark is removed', 'E2E-TXN-PENDING' === post_meta( $pending_order, 'wpsc_txn_id' ) && null === post_meta( $pending_order, 'wpsc_paypal_pending_txn_id' ), post_meta( $pending_order, 'wpsc_txn_id' ) );
+check( 'The buyer and the seller get their emails', find_email( 'buyer@example.com', 'Thank you for the purchase' ) && find_email( 'notify@example.com', 'Notification of product sale' ) && 2 === count( emails() ), json_encode( emails() ) );
+
+/*
+ * The verification of the notification with PayPal fails (fixed after 5.3.8). When PayPal can't be reached or doesn't answer as expected,
+ * the notification is answered with HTTP 500, so PayPal sends it again. An INVALID answer is final: HTTP 200, so it isn't sent again.
+ * The same with debug on (the handler then prints a line).
+ */
+section( 'PayPal notification verification fails' );
+new_session();
+add_to_cart( 'E2E Ebook' );
+$verify_cart_id = cookie_value( 'simple_cart_id' );
+$verify_ipn     = build_ipn( get_paypal_form( http_request( 'GET', $ids['cart_url'] ) ), 'E2E-TXN-VERIFY' );
+foreach ( array( false, true ) as $debug ) {
+	$mode = $debug ? '[debug on] ' : '';
+	if ( $debug ) {
+		set_site_option_value( 'wp_shopping_cart_enable_debug', '1' );
+	}
+	foreach ( array(
+		'PayPal can\'t be reached'                      => array( 'e2e-connection-error', 500 ),
+		'PayPal answers with an unexpected response'    => array( 'e2e-unexpected-response', 500 ),
+		'PayPal answers INVALID'                        => array( 'forged', 200 ),
+	) as $label => $case ) {
+		reset_fakes();
+		$response = send_ipn( array_merge( $verify_ipn, array( 'verify_sign' => $case[0] ) ) );
+		check(
+			"{$mode}{$label}: the notification is answered with HTTP {$case[1]}, the order isn't paid",
+			$case[1] === $response['status'] && 'Paid' !== get_cart( $verify_cart_id )['order_status'] && 0 === count( emails() )
+				&& ( ! $debug || false !== strpos( $response['body'], 'Debug is enabled' ) ),
+			response_text( $response )
+		);
+	}
+}
+reset_fakes();
+$response = send_ipn( $verify_ipn );
+check( '[debug on] PayPal answers VERIFIED: HTTP 200, the order is paid', 200 === $response['status'] && 'Paid' === get_cart( $verify_cart_id )['order_status'] && 2 === count( emails() ), response_text( $response ) );
+delete_site_option_value( 'wp_shopping_cart_enable_debug' );
+
 /*
  * The cart changes while PayPal's notification is on its way (fixed after 5.3.5). The PayPal form saves what it asks PayPal to charge
  * (a snapshot, its ID is in the custom field), and the notification is checked against it, not against the cart as it is then.
