@@ -1025,7 +1025,7 @@ function make_cart_older( $cart_cpt_id, $hours ) {
 }
 
 /*
- * A payment that PayPal reports as Pending first (an eCheck, a payment under review) and completes days later (fixed after 5.3.8).
+ * A payment that PayPal reports as Pending first (an eCheck, a payment under review) and completes days later (fixed after 5.3.7).
  * Before, another customer's payment in between deleted the cart (the cleanup of carts more than 48 hours old), so the Completed
  * notification found no order and the payment was lost.
  */
@@ -1085,7 +1085,7 @@ check( 'The order has the transaction ID, the mark is removed', 'E2E-TXN-PENDING
 check( 'The buyer and the seller get their emails', find_email( 'buyer@example.com', 'Thank you for the purchase' ) && find_email( 'notify@example.com', 'Notification of product sale' ) && 2 === count( emails() ), json_encode( emails() ) );
 
 /*
- * The verification of the notification with PayPal fails (fixed after 5.3.8). When PayPal can't be reached or doesn't answer as expected,
+ * The verification of the notification with PayPal fails (fixed after 5.3.7). When PayPal can't be reached or doesn't answer as expected,
  * the notification is answered with HTTP 500, so PayPal sends it again. An INVALID answer is final: HTTP 200, so it isn't sent again.
  * The same with debug on (the handler then prints a line).
  */

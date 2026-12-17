@@ -68,7 +68,7 @@ There is no browser: the runner adds the selected variation to the product name 
 - Not marking the order paid: not verified by PayPal, paid to another PayPal account, paid less than the items cost, another currency,
   a payment that isn't completed. A notification for a cart that doesn't exist is ignored. The correct one then marks the order paid.
 
-**Pending payment completed days later** (fixed after 5.3.8; before, another customer's payment deleted the cart, so the payment was lost).
+**Pending payment completed days later** (fixed after 5.3.7; before, another customer's payment deleted the cart, so the payment was lost).
 - A Pending notification (an eCheck): HTTP 200, the order isn't paid, no email; the cart is marked with the transaction ID in `wpsc_paypal_pending_txn_id`
   (not in `wpsc_txn_id`, which would make the Completed notification look already processed).
 - Pending, then Failed, Denied, Expired or Voided: the mark is removed.
@@ -76,7 +76,7 @@ There is no browser: the runner adds the selected variation to the product name 
   the cart that was never paid and the carts whose pending payment failed.
 - The Completed notification then marks the order paid with the transaction ID, removes the mark, and the buyer and the seller get their emails.
 
-**PayPal notification verification fails** (fixed after 5.3.8), with debug off and on (the handler then prints a line):
+**PayPal notification verification fails** (fixed after 5.3.7), with debug off and on (the handler then prints a line):
 - PayPal can't be reached, or answers with an unexpected response (HTTP 503): the notification is answered with HTTP 500, so PayPal sends it again; the order isn't paid.
 - PayPal answers `INVALID`: HTTP 200 (so it isn't sent again); the order isn't paid. `VERIFIED`: HTTP 200, the order is paid.
 
