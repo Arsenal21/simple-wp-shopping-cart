@@ -30,6 +30,8 @@ function update_post_meta( $id, $key, $value ) {
     if ( 'wpsc_order_status' === $key ) { throw new RecipientTestPaid(); }
 }
 function wp_unslash( $value ) { return $value; }
+function delete_post_meta( $id, $key ) {}
+function wp_remote_retrieve_response_code( $response ) { return 200; }
 function wp_safe_remote_post( $url, $params ) { return array( 'body' => $GLOBALS['reply'] ); }
 function is_wp_error( $value ) { return false; }
 class WPSC_Cart { const POST_TYPE = 'wpsc_cart_orders'; }
