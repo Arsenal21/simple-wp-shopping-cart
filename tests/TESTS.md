@@ -221,6 +221,11 @@ Each one can also be run by hand from the repository folder.
 - With HTML emails, both keep the From header and get the Content-Type header and HTML line breaks (fixed after 5.3.4: the buyer email lost its From header).
 - No buyer email without a valid email address (the seller notification is still sent).
 
+**General settings** (test-general-settings.php)
+- Saving the form several times doesn't add backslashes to the terms and conditions text, the cart title, the empty cart text and the button text;
+  the terms and conditions link in the cart works (fixed after 5.3.7).
+- Scripts are removed from the terms and conditions text.
+
 **Coupons** (test-coupons.php)
 - A coupon takes a percentage off each item (not free items), rounded to the cent, and shows the total discount.
 - The code isn't case-sensitive; a coupon that expires today can be used.

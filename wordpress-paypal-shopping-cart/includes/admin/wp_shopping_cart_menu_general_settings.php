@@ -40,9 +40,10 @@ function wpsc_show_general_settings_page ()
         update_option('wp_shopping_cart_use_profile_shipping', (isset($_POST['wp_shopping_cart_use_profile_shipping']) && $_POST['wp_shopping_cart_use_profile_shipping']!='') ? 'checked="checked"':'' );
 
         update_option('cart_paypal_email', sanitize_email($_POST["cart_paypal_email"]));
-        update_option('addToCartButtonName', sanitize_text_field($_POST["addToCartButtonName"]));
-        update_option('wp_cart_title', sanitize_text_field($_POST["wp_cart_title"]));
-        update_option('wp_cart_empty_text', sanitize_text_field($_POST["wp_cart_empty_text"]));
+        //WordPress adds slashes to the $_POST values. Remove them from the text fields, otherwise each save adds more backslashes before the quotes.
+        update_option('addToCartButtonName', sanitize_text_field(wp_unslash($_POST["addToCartButtonName"])));
+        update_option('wp_cart_title', sanitize_text_field(wp_unslash($_POST["wp_cart_title"])));
+        update_option('wp_cart_empty_text', sanitize_text_field(wp_unslash($_POST["wp_cart_empty_text"])));
         update_option('cart_return_from_paypal_url', sanitize_text_field($_POST["cart_return_from_paypal_url"]));
         update_option('cart_cancel_from_paypal_url', sanitize_text_field($_POST["cart_cancel_from_paypal_url"]));
         update_option('cart_products_page_url', sanitize_text_field($_POST["cart_products_page_url"]));
@@ -68,7 +69,7 @@ function wpsc_show_general_settings_page ()
         update_option('wp_shopping_cart_enable_debug', (isset($_POST['wp_shopping_cart_enable_debug']) && $_POST['wp_shopping_cart_enable_debug']!='') ? 'checked="checked"':'' );
         
         update_option('wp_shopping_cart_enable_tnc', (isset($_POST['wp_shopping_cart_enable_tnc']) && $_POST['wp_shopping_cart_enable_tnc']!='') ? 'checked="checked"': '' );
-        update_option('wp_shopping_cart_tnc_text', (isset($_POST['wp_shopping_cart_tnc_text']) && $_POST['wp_shopping_cart_tnc_text']!='') ? wp_kses_post($_POST['wp_shopping_cart_tnc_text']) :'' );
+        update_option('wp_shopping_cart_tnc_text', (isset($_POST['wp_shopping_cart_tnc_text']) && $_POST['wp_shopping_cart_tnc_text']!='') ? wp_kses_post(wp_unslash($_POST['wp_shopping_cart_tnc_text'])) :'' );
         
         echo '<div id="message" class="updated fade">';
         echo '<p><strong>'.(esc_html__("Options Updated!", "wordpress-simple-paypal-shopping-cart")).'</strong></p></div>';
