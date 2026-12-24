@@ -247,6 +247,7 @@ None
 - Fixed backslashes being added before the quotes in the terms and conditions checkbox text each time the general settings were saved, which broke the link in the text. The same is fixed for the shopping cart title, the empty cart text and the add to cart button text.
 - PayPal Standard: an order whose payment is pending at PayPal (for example an eCheck) is no longer deleted by the cleanup of old carts, so it is marked as Paid when the payment completes days later.
 - PayPal Standard: when a payment notification cannot be verified because PayPal does not respond or returns an error, the site now answers with an error, so PayPal sends the notification again.
+- PayPal Standard: the payment notification is now also checked against the order's total with the shipping and tax, not only the items' prices. An order paid without the shipping or tax (for example after the shipping or tax value in the PayPal form was changed) is no longer marked as Paid.
 
 = 5.3.7 =
 - PayPal checkout: when PayPal holds a captured payment as pending (for example for a review), the order is now saved as Pending with the PayPal capture ID, and the buyer is sent to the Thank You page, which says that the payment confirmation is awaited. Before, the order wasn't saved, nothing was shown, and the PayPal buttons came back, so the buyer could pay again.

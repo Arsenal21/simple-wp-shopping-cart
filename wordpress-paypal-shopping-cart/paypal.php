@@ -245,6 +245,34 @@ class paypal_ipn_handler {
 			$this->debug_log( 'Original total price: ' . $orig_individual_item_total . '. Paid total price: ' . $individual_paid_item_total, false );
 			return;
 		}
+
+		// The shipping and tax are form fields too (shipping_1, tax_cart), so the buyer can change them: check the total paid as well.
+		// The pp_snap value is in the custom field, which the buyer can also change. Without a snapshot, use the cart's shipping and tax as they are now.
+		if ( $paypal_snapshot ) {
+			$expected_postage = floatval( $paypal_snapshot['postage_cost'] );
+			$expected_tax     = floatval( $paypal_snapshot['tax_amount'] );
+		} else {
+			$expected_postage = 0;
+			$expected_tax     = 0;
+			$current_cart     = WPSC_Cart::get_cart_from_postmeta( $post_id );
+			if ( $current_cart instanceof WPSC_Cart ) {
+				$current_cart->calculate_cart_totals_and_postage();
+				$expected_postage = floatval( wpsc_number_format_price( $current_cart->get_postage_cost() ) );
+				$expected_tax     = floatval( wpsc_number_format_price( $current_cart->get_tax_amount() ) );
+			}
+		}
+		if ( get_option( 'wp_shopping_cart_use_profile_shipping' ) ) {
+			// The form sends no shipping: PayPal adds the shipping of the PayPal profile.
+			$expected_postage = 0;
+		}
+		$orig_grand_total = round( $orig_individual_item_total + $expected_postage + $expected_tax, 2 );
+		$paid_grand_total = round( floatval( $this->ipn_data['mc_gross'] ), 2 );
+		$this->debug_log( 'Checking the total. Expected total (items + shipping + tax): ' . $orig_grand_total . '. Paid total: ' . $paid_grand_total, true );
+		if ( $paid_grand_total < $orig_grand_total ) {
+			$this->debug_log( 'Error! Post payment total validation failed. The shipping or tax amount may have been altered. This transaction will not be processed.', false );
+			$this->debug_log( 'Items: ' . $orig_individual_item_total . '. Shipping: ' . $expected_postage . '. Tax: ' . $expected_tax . '. Paid total: ' . $paid_grand_total, false );
+			return;
+		}
 		//*** End of security check ***
 
 		$updated_wpsc_order = array(

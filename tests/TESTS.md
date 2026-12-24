@@ -65,8 +65,8 @@ There is no browser: the runner adds the selected variation to the product name 
 - When the buyer doesn't come back to the return URL, the next add to cart starts a new cart (without the coupon), and the paid order
   doesn't change (fixed after 5.3.4).
 - The return URL removes the cart ID cookie; the next add to cart starts a new cart; the old cart keeps its items.
-- Not marking the order paid: not verified by PayPal, paid to another PayPal account, paid less than the items cost, another currency,
-  a payment that isn't completed. A notification for a cart that doesn't exist is ignored. The correct one then marks the order paid.
+- Not marking the order paid: not verified by PayPal, paid to another PayPal account, paid less than the items cost, paid without
+  the shipping (also with the snapshot ID removed from the custom field; fixed after 5.3.7), another currency, a payment that isn't completed. A notification for a cart that doesn't exist is ignored. The correct one then marks the order paid.
 
 **Pending payment completed days later** (fixed after 5.3.7; before, another customer's payment deleted the cart, so the payment was lost).
 - A Pending notification (an eCheck): HTTP 200, the order isn't paid, no email; the cart is marked with the transaction ID in `wpsc_paypal_pending_txn_id`

@@ -234,7 +234,7 @@ function print_wp_shopping_cart( $args = array(), $show_always = false ) {
 
 		if ( !empty(floatval( $tax_amount )) ) {
 			//Not using profile based shipping
-			$form .= '<input type="hidden" name="tax_cart" value="' . esc_attr( $tax_amount ) . '" />';
+			$form .= '<input type="hidden" name="tax_cart" value="' . esc_attr( wpsc_number_format_price( $tax_amount ) ) . '" />';
 		}
 
 		//Tackle the "no_shipping" parameter

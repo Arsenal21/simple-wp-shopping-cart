@@ -1004,6 +1004,12 @@ $rejected = array(
 	'not verified by PayPal'              => array( 'verify_sign' => 'forged' ),
 	'paid to another PayPal account'      => array( 'receiver_email' => 'attacker@example.com' ),
 	'paid less than the items cost'       => array( 'mc_gross_1' => '1.00', 'mc_gross' => '4.00' ),
+	'paid without the shipping'           => array( 'mc_shipping' => '0.00', 'mc_gross' => '20.00' ),
+	'paid without the shipping, with the snapshot ID removed' => array(
+		'mc_shipping' => '0.00',
+		'mc_gross'    => '20.00',
+		'custom'      => urlencode( preg_replace( '/(^|&)pp_snap=[^&]*/', '', urldecode( $ipn['custom'] ) ) ),
+	),
 	'paid in another currency'            => array( 'mc_currency' => 'EUR' ),
 	'a payment that is not completed yet' => array( 'payment_status' => 'Pending' ),
 );
