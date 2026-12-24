@@ -1004,12 +1004,6 @@ $rejected = array(
 	'not verified by PayPal'              => array( 'verify_sign' => 'forged' ),
 	'paid to another PayPal account'      => array( 'receiver_email' => 'attacker@example.com' ),
 	'paid less than the items cost'       => array( 'mc_gross_1' => '1.00', 'mc_gross' => '4.00' ),
-	'paid without the shipping'           => array( 'mc_shipping' => '0.00', 'mc_gross' => '20.00' ),
-	'paid without the shipping, with the snapshot ID removed' => array(
-		'mc_shipping' => '0.00',
-		'mc_gross'    => '20.00',
-		'custom'      => urlencode( preg_replace( '/(^|&)pp_snap=[^&]*/', '', urldecode( $ipn['custom'] ) ) ),
-	),
 	'paid in another currency'            => array( 'mc_currency' => 'EUR' ),
 	'a payment that is not completed yet' => array( 'payment_status' => 'Pending' ),
 );
@@ -1204,6 +1198,18 @@ $cart_id     = cookie_value( 'simple_cart_id' );
 $paypal_form = get_paypal_form( http_request( 'GET', $ids['cart_url'] ) );
 $values      = fixture_ipn_values( $paypal_form, 'E2E-LIVE-SAMPLE-1' );
 check( 'The PayPal form has 2 items, like the live sample', isset( $paypal_form['fields']['item_name_2'] ) && ! isset( $paypal_form['fields']['item_name_3'] ) && '' !== $values['{SNAPSHOT_ID}'], json_encode( $paypal_form['fields'] ) );
+
+// The shipping is a form field (shipping_1) the buyer can change: paid without it (fixed after 5.3.7). Sent before the cart changes,
+// so that without the snapshot ID (the custom field can be changed too) the items still match and only the total check can reject it.
+reset_fakes();
+$no_shipping = array(
+	'{SHIPPING}' => '0.00',
+	'{TOTAL}'    => number_format( (float) $values['{TOTAL}'] - (float) $values['{SHIPPING}'], 2, '.', '' ),
+);
+send_fixture_ipn( 'cart-live.txt', array_merge( $values, $no_shipping ) );
+check( 'The live sample paid without the shipping (3) doesn\'t mark the order paid', '3.00' === $values['{SHIPPING}'] && 'Paid' !== get_cart( $cart_id )['order_status'] && 0 === count( emails() ), $values['{SHIPPING}'] . ' ' . get_cart( $cart_id )['order_status'] );
+send_fixture_ipn( 'cart-live.txt', array_merge( $values, $no_shipping, array( '{SNAPSHOT_ID}' => '' ) ) );
+check( 'The live sample paid without the shipping and without the snapshot ID doesn\'t mark the order paid', 'Paid' !== get_cart( $cart_id )['order_status'] && 0 === count( emails() ), get_cart( $cart_id )['order_status'] );
 add_to_cart( 'E2E Shirt', array( 'variation1' => 'Small' ) ); //In another tab, while PayPal's notification is on its way.
 check( 'The buyer added a third item in another tab', 3 === count( get_cart( $cart_id )['items'] ) );
 
