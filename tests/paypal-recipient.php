@@ -34,7 +34,11 @@ function delete_post_meta( $id, $key ) {}
 function wp_remote_retrieve_response_code( $response ) { return 200; }
 function wp_safe_remote_post( $url, $params ) { return array( 'body' => $GLOBALS['reply'] ); }
 function is_wp_error( $value ) { return false; }
-class WPSC_Cart { const POST_TYPE = 'wpsc_cart_orders'; }
+class WPSC_Cart {
+    const POST_TYPE = 'wpsc_cart_orders';
+    // No saved cart object: no shipping or tax is expected (the total check is tested by the endpoint tests).
+    public static function get_cart_from_postmeta( $cart_cpt_id ) { return false; }
+}
 class RecipientTestItem {
     public function get_price() { return 500; }
     public function get_quantity() { return 1; }
