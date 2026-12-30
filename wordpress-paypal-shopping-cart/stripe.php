@@ -378,6 +378,11 @@ class stripe_ipn_handler {
 		        $additional_data['tax_amount'] = $sess['total_details']['amount_tax'];
 	        }
 
+	        // Get the phone number collected on the Stripe checkout page if there is any.
+	        if (isset($sess['customer_details']['phone']) && !empty($sess['customer_details']['phone'])){
+		        $additional_data['phone'] = $sess['customer_details']['phone'];
+	        }
+
 			//formatting ipn_data
 	        $this->create_ipn_from_stripe($pi, $additional_data);
 
@@ -474,7 +479,12 @@ class stripe_ipn_handler {
 		 * Retrieve Customer info from the charge object.
 		 */
 		$stripe_email = isset($charge_array['billing_details']['email']) ? $charge_array['billing_details']['email'] : '';
+		// Stripe saves the phone number collected on the checkout page in the checkout session. Otherwise use the one in the charge (if any).
 		$phone = isset($charge_array['billing_details']['phone']) ? $charge_array['billing_details']['phone'] : '';
+		if (!empty($additional_data['phone'])){
+			$phone = $additional_data['phone'];
+		}
+		$phone = sanitize_text_field($phone);
 		// Get name.
 		$name = isset($charge_array['billing_details']['name']) ? trim($charge_array['billing_details']['name']) : '';
 		$last_name  = ( strpos( $name, ' ' ) === false ) ? '' : preg_replace( '#.*\s([\w-]*)$#', '$1', $name );
@@ -524,6 +534,7 @@ class stripe_ipn_handler {
 		$ipn['first_name'] = $first_name;
 		$ipn['last_name'] = $last_name;
 		$ipn['phone'] = $phone;
+		$ipn['contact_phone'] = $phone; // The {phone} email tag uses this key (same as the PayPal IPN data).
 		$ipn['payer_email'] = $stripe_email;
 		$ipn['shipping_address'] = $shipping_address;
 		$ipn['billing_address'] = $billing_address;

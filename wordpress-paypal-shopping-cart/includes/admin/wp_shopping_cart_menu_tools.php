@@ -62,7 +62,7 @@ function wpsc_export_orders_data_to_csv(){
     // Open the output stream
     $fh = fopen('php://output', 'w');
     
-    $header_names = array("Order ID", "Transaction ID", "Date", "First Name", "Last Name", "Email", "IP Address", "Total", "Shipping", "Coupon Code", "Address", "Items Orders");
+    $header_names = array("Order ID", "Transaction ID", "Date", "First Name", "Last Name", "Email", "IP Address", "Total", "Shipping", "Coupon Code", "Address", "Items Orders", "Phone");
 
     $header_names = apply_filters( 'wpspc_export_csv_header', $header_names ); // TODO: Old hook. Need to remove this.
     $header_names = apply_filters( 'wpsc_export_csv_header', $header_names );
@@ -98,7 +98,7 @@ function wpsc_export_orders_data_to_csv(){
         $items_ordered = get_post_meta( $order_id, 'wpspsc_items_ordered', true );
         $items_ordered = str_replace(array("\n", "\r", "\r\n", "\n\r"), ' ', $items_ordered);
 
-        $fields = array($order_id, $txn_id, $order_date, $first_name, $last_name, $email, $ip_address, $total_amount, $shipping_amount, $applied_coupon, $address, $items_ordered);
+        $fields = array($order_id, $txn_id, $order_date, $first_name, $last_name, $email, $ip_address, $total_amount, $shipping_amount, $applied_coupon, $address, $items_ordered, $phone);
 	
         $fields = apply_filters( 'wpspc_export_csv_data', $fields, $order_id ); // TODO: Old hook. Need to remove this.
         $fields = apply_filters( 'wpsc_export_csv_data', $fields, $order_id );

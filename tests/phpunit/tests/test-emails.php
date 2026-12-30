@@ -114,6 +114,23 @@ class Test_Emails extends WP_UnitTestCase {
 		$this->assertSame( '', WPSC_Email_Handler::remove_download_links( null ) );
 	}
 
+	/**
+	 * Fixed after 5.3.8: the resent sale notification uses the normal buyer email, but {phone} was not replaced in it (only {payer_phone} was).
+	 */
+	public function test_the_resent_sale_email_replaces_both_phone_tags() {
+		update_option( 'wpspc_buyer_email_subj', 'Thank you' );
+		update_option( 'wpspc_buyer_email_body', 'Phone: [{phone}] [{payer_phone}]' );
+		$order_id = $this->create_order();
+
+		//An order without a phone number: the tags are empty, not shown as text.
+		WPSC_Email_Handler::send_buyer_sale_notification_email( $order_id );
+		$this->assertSame( 'Phone: [] []', $this->emails[0]['message'] );
+
+		update_post_meta( $order_id, 'wpspsc_phone', '+15555550123' );
+		WPSC_Email_Handler::send_buyer_sale_notification_email( $order_id );
+		$this->assertSame( 'Phone: [+15555550123] [+15555550123]', $this->emails[1]['message'] );
+	}
+
 	public function test_no_buyer_email_without_a_valid_address() {
 		$order_id = $this->create_order();
 		update_post_meta( $order_id, 'wpsc_email_address', 'not-an-email' );

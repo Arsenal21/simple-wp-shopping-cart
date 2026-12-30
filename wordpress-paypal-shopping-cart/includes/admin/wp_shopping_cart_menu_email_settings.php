@@ -147,6 +147,7 @@ function show_wp_cart_email_settings_page()
     <br />{first_name} – <?php esc_html_e("First name of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{last_name} – <?php esc_html_e("Last name of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{payer_email} – <?php esc_html_e("Email Address of the buyer", "wordpress-simple-paypal-shopping-cart");?>
+    <br />{phone} – <?php esc_html_e("Phone number of the buyer (only available if the checkout collects a phone number)", "wordpress-simple-paypal-shopping-cart");?>
     <br />{address} – <?php esc_html_e("Address of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{product_details} – <?php esc_html_e("The item details of the purchased product (this will include the download link for digital items).", "wordpress-simple-paypal-shopping-cart");?>
     <br />{transaction_id} – <?php esc_html_e("The unique transaction ID of the purchase", "wordpress-simple-paypal-shopping-cart");?>
@@ -195,6 +196,7 @@ function show_wp_cart_email_settings_page()
     <br />{first_name} – <?php esc_html_e("First name of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{last_name} – <?php esc_html_e("Last name of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{payer_email} – <?php esc_html_e("Email Address of the buyer", "wordpress-simple-paypal-shopping-cart");?>
+    <br />{phone} – <?php esc_html_e("Phone number of the buyer (only available if the checkout collects a phone number)", "wordpress-simple-paypal-shopping-cart");?>
     <br />{address} – <?php esc_html_e("Address of the buyer", "wordpress-simple-paypal-shopping-cart");?>
     <br />{product_details} – <?php esc_html_e("The item details of the purchased product (this will include the download link for digital items).", "wordpress-simple-paypal-shopping-cart");?>
     <br />{transaction_id} – <?php esc_html_e("The unique transaction ID of the purchase", "wordpress-simple-paypal-shopping-cart");?>

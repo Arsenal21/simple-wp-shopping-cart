@@ -356,7 +356,11 @@ function wpsc_e2e_stripe_handle( $method, $url, $params ) {
 			'payment_status'      => 'unpaid',
 			'status'              => 'open',
 			'payment_intent'      => null,
-			'success_url'         => isset( $params['success_url'] ) ? str_replace( '{CHECKOUT_SESSION_ID}', $id, $params['success_url'] ) : '',
+			//Null when the plugin doesn't send it. The SDK sends booleans as 'true' and 'false'.
+			'phone_number_collection' => isset( $params['phone_number_collection']['enabled'] ) ? array( 'enabled' => 'true' === $params['phone_number_collection']['enabled'] ) : null,
+			//Filled in when the buyer pays.
+			'customer_details'    => null,
+			'success_url'        => isset( $params['success_url'] ) ? str_replace( '{CHECKOUT_SESSION_ID}', $id, $params['success_url'] ) : '',
 			'total_details'       => array(
 				'amount_tax'      => 0,
 				'amount_shipping' => $shipping,

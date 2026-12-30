@@ -517,10 +517,11 @@ function stripe_state() {
 /**
  * Pays a Checkout Session in the fake Stripe API, like the buyer does on the Stripe Checkout page:
  * a succeeded PaymentIntent with one charge for the session's total.
+ * $phone is the phone number collected on the checkout page (Stripe saves it in the session), $charge_phone the one in the charge's billing details.
  *
  * @return array The PaymentIntent ID and the charge ID.
  */
-function stripe_pay_session( $session_id, $email ) {
+function stripe_pay_session( $session_id, $email, $phone = null, $charge_phone = null ) {
 	$state   = stripe_state();
 	$number  = $state['next']++;
 	$session = $state['sessions'][ $session_id ];
@@ -549,9 +550,14 @@ function stripe_pay_session( $session_id, $email ) {
 		'billing_details' => array(
 			'email'   => $email,
 			'name'    => 'Stripe Buyer',
-			'phone'   => null,
+			'phone'   => $charge_phone,
 			'address' => null,
 		),
+	);
+	$state['sessions'][ $session_id ]['customer_details'] = array(
+		'email' => $email,
+		'name'  => 'Stripe Buyer',
+		'phone' => $phone,
 	);
 	$state['sessions'][ $session_id ]['payment_status'] = 'paid';
 	$state['sessions'][ $session_id ]['status']         = 'complete';
@@ -572,6 +578,20 @@ function stripe_create_session() {
 /** The return from Stripe Checkout (the session's success URL). */
 function stripe_return( $cart_id, $session_id ) {
 	return http_request( 'GET', '/?simple_cart_stripe_ipn=1&ref_id=' . rawurlencode( $cart_id ) . '&csid=' . rawurlencode( $session_id ) );
+}
+
+/** The PHP warnings and notices from the plugin's stripe.php in the site's debug log. */
+function stripe_php_notices() {
+	global $wp_path;
+	$debug_log = $wp_path . '/wp-content/debug.log';
+	return array_values(
+		array_filter(
+			is_file( $debug_log ) ? file( $debug_log, FILE_IGNORE_NEW_LINES ) : array(),
+			function ( $line ) {
+				return false !== strpos( $line, 'wordpress-paypal-shopping-cart/stripe.php' );
+			}
+		)
+	);
 }
 
 /** The fake PayPal REST API's data (see mu-plugin-e2e-fakes.php). */
@@ -1312,6 +1332,94 @@ stripe_pay_session( $session_b, 'second-buyer@example.com' );
 $response = stripe_return( $cart_b, $session_b );
 check( 'The cart\'s own paid session then completes its order', 'Paid' === get_cart( $cart_b )['order_status'] && null !== find_email( 'second-buyer@example.com', 'Thank you for the purchase' ), response_text( $response ) );
 check( 'The first order still has its own payment', $charge_a === post_meta( $order_a, 'wpsc_txn_id' ) && 'Paid' === get_cart( $cart_a )['order_status'] );
+
+/*
+ * The phone number: the "Collect Phone Number on Stripe Checkout Page" setting, the number saved with the order and the {phone} email tag.
+ * The first session above was created with the setting off (the default).
+ */
+check( 'Phone number setting off (the default): the Checkout Session doesn\'t ask for a phone number', $session && null === $session['phone_number_collection'], json_encode( $session ) );
+$buyer_email_body  = get_site_option_value( 'wpspc_buyer_email_body' );
+$seller_email_body = get_site_option_value( 'wpspc_seller_email_body' );
+set_site_option_value( 'wpspc_buyer_email_body', $buyer_email_body . "\nPhone: [{phone}]" );
+set_site_option_value( 'wpspc_seller_email_body', $seller_email_body . "\nPhone: [{phone}]" );
+set_site_option_value( 'wpsc_stripe_collect_phone_number', 'checked="checked"' );
+set_site_option_value( 'wpsc_enable_store_pickup', 'checked="checked"' );
+$notices_before = count( stripe_php_notices() );
+$phone_orders   = array();
+$phone_cases    = array(
+	//Label, product, variations, store pickup, session phone, charge phone, expected phone, expected session total.
+	array( 'store pickup cart', 'E2E Shirt', array( 'variation1' => 'Large::5' ), true, '+15555550123', '+15555550199', '+15555550123', 2500 ),
+	array( 'digital cart, the number is only in the charge', 'E2E Ebook', array(), false, null, '+15555550199', '+15555550199', 999 ),
+	array( 'no phone number returned', 'E2E Shirt', array( 'variation1' => 'Small' ), false, null, null, '', 2300 ),
+);
+foreach ( $phone_cases as $case ) {
+	list( $label, $product, $variations, $pickup, $session_phone, $charge_phone, $expected_phone, $expected_total ) = $case;
+	new_session();
+	add_to_cart( $product, $variations );
+	$cart_id = cookie_value( 'simple_cart_id' );
+	if ( $pickup ) {
+		submit_cart_form( 'wpsc_store_pickup_submit', null, array( 'wpsc_store_pickup' => '1' ) );
+	}
+	$response   = stripe_create_session();
+	$session_id = is_array( $response['json'] ) && isset( $response['json']['session_id'] ) ? $response['json']['session_id'] : '';
+	if ( ! check( "Phone number setting on ({$label}): the Checkout Session is created", '' !== $session_id, response_text( $response ) ) ) {
+		continue;
+	}
+	$phone_session = stripe_state()['sessions'][ $session_id ];
+	check(
+		'... it asks for a phone number, and has the expected total (no shipping with store pickup)',
+		array( 'enabled' => true ) === $phone_session['phone_number_collection'] && $expected_total === $phone_session['amount_total'],
+		json_encode( $phone_session )
+	);
+	reset_fakes();
+	stripe_pay_session( $session_id, 'phone-buyer@example.com', $session_phone, $charge_phone );
+	$response = stripe_return( $cart_id, $session_id );
+	$cart     = get_cart( $cart_id );
+	$phone_orders[ $cart['cart_cpt_id'] ] = $expected_phone;
+	check(
+		'... the order is paid and has the phone number "' . $expected_phone . '"',
+		'Paid' === $cart['order_status'] && $expected_phone === post_meta( $cart['cart_cpt_id'], 'wpsc_phone' ) && $expected_phone === post_meta( $cart['cart_cpt_id'], 'wpspsc_phone' ),
+		response_text( $response ) . ' ' . $cart['order_status'] . ' / ' . var_export( post_meta( $cart['cart_cpt_id'], 'wpsc_phone' ), true )
+	);
+	$buyer_email  = find_email( 'phone-buyer@example.com', 'Thank you for the purchase' );
+	$seller_email = find_email( 'notify@example.com', 'Notification of product sale' );
+	check(
+		'... and the {phone} tag has it in the buyer and seller emails (fixed after 5.3.8: it was always empty)',
+		$buyer_email && $seller_email && false !== strpos( $buyer_email['message'], "Phone: [{$expected_phone}]" ) && false !== strpos( $seller_email['message'], "Phone: [{$expected_phone}]" ),
+		json_encode( emails() )
+	);
+}
+$new_notices = array_slice( stripe_php_notices(), $notices_before );
+check( 'No PHP warnings or notices from stripe.php for these orders', array() === $new_notices, implode( "\n    ", $new_notices ) );
+
+//The orders CSV export (Tools menu) of these orders.
+$tools_url  = '/wp-admin/admin.php?page=wspsc-tools';
+$tools_page = admin_request( 'GET', $tools_url );
+preg_match( '/name="_wpnonce" value="([^"]+)"/', $tools_page['body'], $export_nonce );
+$response   = admin_request( 'POST', $tools_url, array( 'wspsc_export_orders_data' => 'Export Data', '_wpnonce' => isset( $export_nonce[1] ) ? $export_nonce[1] : '' ) );
+$csv        = fopen( 'php://memory', 'w+' );
+fwrite( $csv, $response['body'] );
+rewind( $csv );
+$csv_header = fgetcsv( $csv, 0, ',', '"', '\\' );
+$csv_phones = array();
+while ( false !== ( $row = fgetcsv( $csv, 0, ',', '"', '\\' ) ) ) {
+	if ( isset( $phone_orders[ $row[0] ] ) ) {
+		$csv_phones[ $row[0] ] = isset( $row[12] ) ? $row[12] : null;
+	}
+}
+fclose( $csv );
+ksort( $phone_orders );
+ksort( $csv_phones );
+check(
+	'The orders CSV export has the Phone column after the other columns',
+	is_array( $csv_header ) && 13 === count( $csv_header ) && 'Order ID' === $csv_header[0] && 'Items Orders' === $csv_header[11] && 'Phone' === $csv_header[12],
+	response_text( $response )
+);
+check( '... with the phone number of each order (empty without one)', 3 === count( $phone_orders ) && $phone_orders === $csv_phones, json_encode( array( $phone_orders, $csv_phones ) ) );
+set_site_option_value( 'wpspc_buyer_email_body', $buyer_email_body );
+set_site_option_value( 'wpspc_seller_email_body', $seller_email_body );
+delete_site_option_value( 'wpsc_stripe_collect_phone_number' );
+delete_site_option_value( 'wpsc_enable_store_pickup' );
 set_site_option_value( 'wpspc_enable_stripe_checkout', '' );
 
 /*

@@ -241,6 +241,12 @@ None
 
 == Changelog ==
 
+= WIP - 5.3.9 =
+- Stripe Checkout: added a new settings option to collect the customer's phone number on the Stripe checkout page. It is off by default. The phone number is saved with the order.
+- Fixed the {phone} email tag being empty in the purchase emails of Stripe orders, and not being replaced when the sale notification email is resent or an order is marked as paid.
+- Added the {phone} email tag to the lists of available tags in the email settings.
+- Added a Phone column (the last one) to the orders CSV export in the Tools menu.
+
 = 5.3.8 =
 - PayPal checkout: a pending order is now completed when PayPal completes the payment (the PAYMENT.CAPTURE.COMPLETED webhook event): the order is marked as Paid and the purchase emails are sent. If PayPal denies the payment (PAYMENT.CAPTURE.DENIED), the order is marked as Denied. The seller gets an email when an order is saved as pending.
 - PayPal checkout: the site's PayPal webhook is created, or its event types are updated after a plugin update, when an admin opens a dashboard page (with the PayPal checkout enabled and API credentials set; the site must use HTTPS). It is checked again when the API credentials or the site's URL change: another connected PayPal account gets its own webhook, and the webhook's URL follows the site's domain. A webhook that was deleted in the PayPal account is created again.

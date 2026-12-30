@@ -127,6 +127,13 @@ function wpsc_stripe_create_checkout_session() {
 			// }
 		}
 
+		// Collect the phone number if enabled (for every cart, also with store pickup or only digital items).
+		if ( get_option( 'wpsc_stripe_collect_phone_number' ) ) {
+			$opts['phone_number_collection'] = array(
+				'enabled' => true,
+			);
+		}
+
 		if ( ! empty( $cancel_url ) ) {
 			$opts["cancel_url"] = $cancel_url;
 		}

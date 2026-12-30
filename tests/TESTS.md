@@ -104,6 +104,10 @@ two items go to PayPal, the buyer adds a third item in another tab, then PayPal'
   the cart ID cookie is removed; the buyer is redirected to the Thank You page.
 - Rejected (fixed after 5.3.6, a security report): the paid session replayed by another visitor for a new cart (with either cart ID in the URL),
   a charge that already completed another order. A session that isn't paid doesn't mark the order paid. The cart's own paid session then works.
+- The phone number (added after 5.3.8). Setting off (the default): the Checkout Session has no `phone_number_collection`. Setting on: it is sent, also for
+  a store pickup cart and a digital cart. The number is saved with the order and replaces `{phone}` in the buyer and seller emails: from the session's
+  `customer_details`, otherwise from the charge. Without a phone number, the order still completes, `{phone}` is empty, and stripe.php logs no PHP warnings.
+- The orders CSV export (Tools menu, as the admin) has the Phone column (added after 5.3.8) after the other columns, with the phone number of each of these orders.
 
 **PayPal checkout (PPCP)** (with the fake PayPal REST API in mu-plugin-e2e-fakes.php: the access token, creating, capturing and getting an order).
 There is no browser: the runner reads the button ID, the cart ID and the nonces from the PayPal button script on the cart page, and sends what
@@ -234,6 +238,10 @@ Each one can also be run by hand from the repository folder.
 - The manual checkout emails: the buyer's payment instructions and the seller notification, with the merge tags and the From header.
 - With HTML emails, both keep the From header and get the Content-Type header and HTML line breaks (fixed after 5.3.4: the buyer email lost its From header).
 - No buyer email without a valid email address (the seller notification is still sent).
+- The resent sale notification email replaces both `{phone}` and `{payer_phone}` (fixed after 5.3.8: `{phone}` was sent as text).
+
+**Stripe settings** (test-stripe-settings.php)
+- The "Collect Phone Number on Stripe Checkout Page" option is off by default; saving the form turns it on and off, and the checkbox shows it.
 
 **General settings** (test-general-settings.php)
 - Saving the form several times doesn't add backslashes to the terms and conditions text, the cart title, the empty cart text and the button text;
@@ -283,4 +291,4 @@ PHPUnit
 
 Endpoint tests
 - Stripe Checkout: tax rates, automatic tax, a coupon, shipping by region. The PayPal PPCP checkout: the webhooks, a declined card, shipping and tax.
-- Shipping and tax by region, store pickup and the terms and conditions on the cart page.
+- Shipping and tax by region, store pickup (only used by the Stripe phone number test) and the terms and conditions on the cart page.

@@ -35,6 +35,7 @@ function show_wp_cart_stripe_settings_page()
         update_option('wpspc_stripe_test_secret_key', $test_secret_key);
         update_option('wpspc_stripe_collect_address', (isset($_POST['wpspc_stripe_collect_address']) && $_POST['wpspc_stripe_collect_address']!='') ? 'checked="checked"':'' );
         update_option('wpsc_stripe_collect_shipping_address', (isset($_POST['wpsc_stripe_collect_shipping_address']) && $_POST['wpsc_stripe_collect_shipping_address']!='') ? 'checked="checked"':'' );
+        update_option('wpsc_stripe_collect_phone_number', (isset($_POST['wpsc_stripe_collect_phone_number']) && $_POST['wpsc_stripe_collect_phone_number']!='') ? 'checked="checked"':'' );
         update_option('wpsc_enable_stripe_automatic_tax', (isset($_POST['wpsc_enable_stripe_automatic_tax']) && !empty($_POST['wpsc_enable_stripe_automatic_tax'])) ? 'checked="checked"':'' );
         update_option('wpsc_stripe_allowed_shipping_countries', $wpsc_stripe_allowed_shipping_countries );
         update_option('wpsc_auto_send_receipt_and_invoices', (isset($_POST['wpsc_auto_send_receipt_and_invoices']) && !empty($_POST['wpsc_auto_send_receipt_and_invoices'])) ? 'checked="checked"':'' );
@@ -58,6 +59,13 @@ function show_wp_cart_stripe_settings_page()
     }
     else{
         $wpsc_stripe_collect_shipping_address = '';
+    }
+
+    if (get_option('wpsc_stripe_collect_phone_number')){
+        $wpsc_stripe_collect_phone_number = 'checked="checked"';
+    }
+    else{
+        $wpsc_stripe_collect_phone_number = '';
     }
 
 	if (get_option('wpsc_enable_stripe_automatic_tax')){
@@ -135,6 +143,11 @@ function show_wp_cart_stripe_settings_page()
                         <th scope="row"><?php esc_html_e("Collect Shipping Address on Stripe Checkout Page", "wordpress-simple-paypal-shopping-cart");?></th>
                         <td><input type="checkbox" name="wpsc_stripe_collect_shipping_address" value="1" <?php checked( ! empty( $wpsc_stripe_collect_shipping_address ), true );?> />
                         <span class="description"><?php esc_html_e("If this option is checked, customers will be required to enter their shipping address on Stripe during the checkout process.", "wordpress-simple-paypal-shopping-cart")?></span></td>
+                    </tr>
+                    <tr valign="top">
+                        <th scope="row"><?php esc_html_e("Collect Phone Number on Stripe Checkout Page", "wordpress-simple-paypal-shopping-cart");?></th>
+                        <td><input type="checkbox" name="wpsc_stripe_collect_phone_number" value="1" <?php checked( ! empty( $wpsc_stripe_collect_phone_number ), true );?> />
+                        <span class="description"><?php esc_html_e("If this option is checked, a required phone number field is added to the Stripe checkout page. The phone number is saved with the order.", "wordpress-simple-paypal-shopping-cart")?></span></td>
                     </tr>
                     <tr valign="top">
                         <th scope="row"><?php esc_html_e("Allowed countries for shipping", "wordpress-simple-paypal-shopping-cart"); ?></th>

@@ -15,6 +15,7 @@ class WPSC_Email_Handler {
             "last_name" => get_post_meta($order_id, 'wpsc_last_name', true),
             "payer_email" => get_post_meta($order_id, 'wpsc_email_address', true),
             "payer_phone" => get_post_meta($order_id, 'wpspsc_phone', true),
+            "phone" => get_post_meta($order_id, 'wpspsc_phone', true), // The {phone} tag of the purchase confirmation emails (used when the email is resent).
             "address" => get_post_meta($order_id, 'wpsc_address', true),
             "product_details" => get_post_meta($order_id, 'wpspsc_items_ordered', true),
             "transaction_id" => get_post_meta($order_id, 'wpsc_txn_id', true),
