@@ -240,6 +240,12 @@ Each one can also be run by hand from the repository folder.
   the terms and conditions link in the cart works (fixed after 5.3.7).
 - Scripts are removed from the terms and conditions text.
 
+**Cart Orders screen** (test-admin-orders.php)
+- The order search finds orders by first name, last name, full name and email address, each order once; `-word` excludes orders; quotes, `%` and `_` are searched as text.
+- Search texts made to change the SQL query (SQL injection) find nothing and cause no SQL error (fixed after 5.3.7, Patchstack report).
+- Other queries on the screen are not changed.
+- Saving an order keeps the phone number (fixed after 5.3.7: it was erased).
+
 **Coupons** (test-coupons.php)
 - A coupon takes a percentage off each item (not free items), rounded to the cent, and shows the total discount.
 - The code isn't case-sensitive; a coupon that expires today can be used.

@@ -282,7 +282,7 @@ function wpsc_cart_save_orders($order_id, $wpsc_cart_orders) {
             update_post_meta($order_id, 'wpsc_billing_address', $billing_address);
         }
         if (isset($_POST['wpsc_phone']) && $_POST['wpsc_phone'] != '') {
-            $phone = sanitize_text_field($_POST['wpspsc_phone']);
+            $phone = sanitize_text_field($_POST['wpsc_phone']);
             update_post_meta($order_id, 'wpspsc_phone', $phone); // TODO: Need to remove this later
             update_post_meta($order_id, 'wpsc_phone', $phone);
         }
@@ -347,41 +347,50 @@ function wpsc_customize_order_link($permalink, $post) {
     return $permalink;
 }
 
-add_filter('posts_join', 'wp_cart_search_join');
+add_filter('posts_search', 'wpsc_orders_search_by_customer', 10, 2);
 
-function wp_cart_search_join($join) {
-    // this function joins postmeta table to the search results in order for us to be able to search post meta values as well
+/**
+ * Makes the search of the Cart Orders screen look in the customer's first name, last name and email address.
+ * The conditions are built from the search terms with $wpdb->prepare(). Don't change the finished SQL with a regex or a
+ * string replacement: that can break the escaping of the search text (SQL injection).
+ *
+ * @param string   $search The search part of the WHERE clause.
+ * @param WP_Query $query
+ *
+ * @return string
+ */
+function wpsc_orders_search_by_customer($search, $query) {
     global $pagenow, $wpdb;
-    if (is_admin() && $pagenow == 'edit.php' && (isset($_GET['post_type']) && $_GET['post_type'] == WPSC_Cart::POST_TYPE) && (isset($_GET['s']) && $_GET['s'] != '')) {
-        $join .= 'LEFT JOIN ' . $wpdb->postmeta . ' ON ' . $wpdb->posts . '.ID = ' . $wpdb->postmeta . '.post_id ';
+
+    if (!is_admin() || $pagenow != 'edit.php' || !$query->is_main_query() || $query->get('post_type') !== WPSC_Cart::POST_TYPE) {
+        return $search;
     }
-    return $join;
-}
 
-add_filter('posts_where', 'wp_cart_search_where');
-
-function wp_cart_search_where($where) {
-    global $pagenow, $wpdb;
-    if (is_admin() && $pagenow == 'edit.php' && (isset($_GET['post_type']) && $_GET['post_type'] == WPSC_Cart::POST_TYPE) && (isset($_GET['s']) && $_GET['s'] != '')) {
-        $where = preg_replace(
-                "/\(\s*" . $wpdb->posts . ".post_title\s+LIKE\s*(\'[^\']+\')\s*\)/", "(" . $wpdb->postmeta . ".meta_key=\"wpsc_first_name\" AND " . $wpdb->postmeta . ".meta_value LIKE $1)"
-                . " OR (" . $wpdb->postmeta . ".meta_key=\"wpsc_last_name\" AND " . $wpdb->postmeta . ".meta_value LIKE $1)"
-                . " OR (" . $wpdb->postmeta . ".meta_key=\"wpsc_email_address\" AND " . $wpdb->postmeta . ".meta_value LIKE $1)"
-                , $where);
+    //The search text, split into terms by WordPress (not escaped yet).
+    $terms = $query->get('search_terms');
+    if (empty($terms) || !is_array($terms)) {
+        return $search;
     }
-    return $where;
-}
 
-add_filter('posts_distinct', 'wp_cart_search_distinct');
+    $wildcard = $query->get('exact') ? '' : '%';
+    //As in the WordPress search, a term that starts with this prefix excludes the matching orders.
+    $exclusion_prefix = apply_filters('wp_query_search_exclusion_prefix', '-');
 
-function wp_cart_search_distinct($where) {
-    // this function removes duplicates in search results
-    global $pagenow;
+    $orders_search = '';
+    foreach ($terms as $term) {
+        $operator = 'IN';
+        if ($exclusion_prefix && strpos($term, $exclusion_prefix) === 0) {
+            $operator = 'NOT IN';
+            $term = substr($term, strlen($exclusion_prefix));
+        }
 
-    if (is_admin() && $pagenow == 'edit.php' && (isset($_GET['post_type']) && $_GET['post_type'] == WPSC_Cart::POST_TYPE) && (isset($_GET['s']) && $_GET['s'] != '')) {
-        return "DISTINCT";
+        $orders_search .= $wpdb->prepare(
+            " AND {$wpdb->posts}.ID {$operator} (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ('wpsc_first_name', 'wpsc_last_name', 'wpsc_email_address') AND meta_value LIKE %s)",
+            $wildcard . $wpdb->esc_like($term) . $wildcard
+        );
     }
-    return $where;
+
+    return $orders_search;
 }
 
 add_filter('title_save_pre', 'wp_cart_save_title');

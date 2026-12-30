@@ -248,6 +248,8 @@ None
 - PayPal Standard: an order whose payment is pending at PayPal (for example an eCheck) is no longer deleted by the cleanup of old carts, so it is marked as Paid when the payment completes days later.
 - PayPal Standard: when a payment notification cannot be verified because PayPal does not respond or returns an error, the site now answers with an error, so PayPal sends the notification again.
 - PayPal Standard: the payment notification is now also checked against the order's total with the shipping and tax, not only the items' prices. An order paid without the shipping or tax (for example after the shipping or tax value in the PayPal form was changed) is no longer marked as Paid.
+- Security fix: the search text of the Cart Orders screen could change the database query (SQL injection) when a logged-in admin opened a specially made link. The search now also finds an order by the customer's full name (first and last name together).
+- Fixed the customer's phone number being erased when an order was saved in the admin dashboard.
 
 = 5.3.7 =
 - PayPal checkout: when PayPal holds a captured payment as pending (for example for a review), the order is now saved as Pending with the PayPal capture ID, and the buyer is sent to the Thank You page, which says that the payment confirmation is awaited. Before, the order wasn't saved, nothing was shown, and the PayPal buttons came back, so the buyer could pay again.
